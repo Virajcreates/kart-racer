@@ -1,0 +1,461 @@
+const AUDIO_STORAGE_KEY = 'kart-racer-audio-v1';
+
+export interface AudioSettings {
+  muted: boolean;
+  volume: number; // 0..1
+}
+
+type AudioListener = (settings: AudioSettings) => void;
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private sfxBus: GainNode | null = null;
+
+  private engineOscMain: OscillatorNode | null = null;
+  private engineOscSub: OscillatorNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private engineGain: GainNode | null = null;
+
+  private skidNoiseNode: AudioBufferSourceNode | null = null;
+  private skidFilter: BiquadFilterNode | null = null;
+  private skidGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private settings: AudioSettings;
+  private readonly listeners = new Set<AudioListener>();
+  private lastOrbWarnMs = 0;
+
+  private readonly unlockHandler: () => void;
+  private readonly keyMuteHandler: (e: KeyboardEvent) => void;
+
+  constructor() {
+    this.settings = this.loadSettings();
+
+    this.unlockHandler = () => {
+      this.ensureInitialized();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+    };
+
+    this.keyMuteHandler = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      if (e.code === 'KeyM' && !e.repeat) {
+        this.toggleMute();
+      }
+    };
+
+    window.addEventListener('pointerdown', this.unlockHandler, { passive: true });
+    window.addEventListener('keydown', this.unlockHandler, { passive: true });
+    window.addEventListener('keydown', this.keyMuteHandler);
+  }
+
+  private loadSettings(): AudioSettings {
+    try {
+      const raw = localStorage.getItem(AUDIO_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AudioSettings>;
+        return {
+          muted: Boolean(parsed.muted),
+          volume:
+            typeof parsed.volume === 'number'
+              ? Math.max(0, Math.min(1, parsed.volume))
+              : 0.7,
+        };
+      }
+    } catch {
+      // Ignore storage read issues
+    }
+    return { muted: false, volume: 0.7 };
+  }
+
+  private saveSettings(): void {
+    try {
+      localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(this.settings));
+    } catch {
+      // Ignore storage write issues
+    }
+  }
+
+  private notify(): void {
+    const snap = { ...this.settings };
+    for (const cb of this.listeners) {
+      cb(snap);
+    }
+  }
+
+  public subscribe(cb: AudioListener): () => void {
+    this.listeners.add(cb);
+    cb({ ...this.settings });
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  public getSettings(): AudioSettings {
+    return { ...this.settings };
+  }
+
+  public toggleMute(): void {
+    this.settings = { ...this.settings, muted: !this.settings.muted };
+    this.applyMasterGain();
+    this.saveSettings();
+    this.notify();
+  }
+
+  public setMuted(muted: boolean): void {
+    this.settings = { ...this.settings, muted };
+    this.applyMasterGain();
+    this.saveSettings();
+    this.notify();
+  }
+
+  public setVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.settings = {
+      muted: clamped <= 0 ? true : this.settings.muted && clamped === 0,
+      volume: clamped,
+    };
+    if (clamped > 0 && this.settings.muted) {
+      // Unmute automatically if user drags volume up from 0
+      this.settings.muted = false;
+    }
+    this.applyMasterGain();
+    this.saveSettings();
+    this.notify();
+  }
+
+  private applyMasterGain(): void {
+    if (!this.ctx || !this.masterGain) return;
+    // Square slider value for perceptual loudness curve
+    const effective = this.settings.muted
+      ? 0
+      : this.settings.volume * this.settings.volume;
+    this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.02);
+  }
+
+  private ensureInitialized(): void {
+    if (this.ctx) return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    this.ctx = ctx;
+
+    // Master <- Limiter Compressor <- [EngineBus, SfxBus]
+    const master = ctx.createGain();
+    master.connect(ctx.destination);
+    this.masterGain = master;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -6;
+    comp.knee.value = 10;
+    comp.ratio.value = 8;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.15;
+    comp.connect(master);
+    this.compressor = comp;
+
+    const sfx = ctx.createGain();
+    sfx.gain.value = 0.75;
+    sfx.connect(comp);
+    this.sfxBus = sfx;
+
+    const engBus = ctx.createGain();
+    engBus.gain.value = 0.24;
+    engBus.connect(comp);
+
+    // Continuous kart engine synthesizer
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 260;
+    filter.Q.value = 2.2;
+
+    const engGain = ctx.createGain();
+    engGain.gain.value = 0;
+
+    const oscMain = ctx.createOscillator();
+    oscMain.type = 'sawtooth';
+    oscMain.frequency.value = 54;
+
+    const oscSub = ctx.createOscillator();
+    oscSub.type = 'triangle';
+    oscSub.frequency.value = 27;
+
+    oscMain.connect(filter);
+    oscSub.connect(filter);
+    filter.connect(engGain);
+    engGain.connect(engBus);
+
+    oscMain.start();
+    oscSub.start();
+
+    this.engineOscMain = oscMain;
+    this.engineOscSub = oscSub;
+    this.engineFilter = filter;
+    this.engineGain = engGain;
+
+    // Shared 2-second noise buffer for drift screech + boost whooshes
+    const len = Math.floor(ctx.sampleRate * 2);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+
+    const skid = ctx.createBufferSource();
+    skid.buffer = buf;
+    skid.loop = true;
+
+    const skidFilter = ctx.createBiquadFilter();
+    skidFilter.type = 'bandpass';
+    skidFilter.frequency.value = 1450;
+    skidFilter.Q.value = 3.8;
+
+    const skidGain = ctx.createGain();
+    skidGain.gain.value = 0;
+
+    skid.connect(skidFilter);
+    skidFilter.connect(skidGain);
+    skidGain.connect(sfx);
+    skid.start();
+
+    this.skidNoiseNode = skid;
+    this.skidFilter = skidFilter;
+    this.skidGain = skidGain;
+
+    this.applyMasterGain();
+  }
+
+  public updateContinuous(params: {
+    readonly active: boolean;
+    readonly speed: number;
+    readonly isDrifting: boolean;
+    readonly isBoosting: boolean;
+    readonly isOffRoad: boolean;
+  }): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    if (!params.active) {
+      this.engineGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.skidGain?.gain.setTargetAtTime(0, now, 0.06);
+      return;
+    }
+
+    const absSpeed = Math.abs(params.speed);
+    const norm = Math.min(1.4, absSpeed / 38);
+    const baseFreq = 52 + norm * 92 + (params.isBoosting ? 34 : 0);
+
+    this.engineOscMain?.frequency.setTargetAtTime(baseFreq, now, 0.05);
+    this.engineOscSub?.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
+    this.engineFilter?.frequency.setTargetAtTime(
+      240 + norm * 520 + (params.isBoosting ? 420 : 0),
+      now,
+      0.06,
+    );
+    this.engineGain?.gain.setTargetAtTime(0.45 + norm * 0.35, now, 0.06);
+
+    const skidLevel =
+      params.isDrifting && absSpeed > 10
+        ? 0.14
+        : params.isOffRoad && absSpeed > 8
+          ? 0.06
+          : 0;
+    this.skidFilter?.frequency.setTargetAtTime(
+      params.isOffRoad && !params.isDrifting ? 620 : 1480,
+      now,
+      0.05,
+    );
+    this.skidGain?.gain.setTargetAtTime(skidLevel, now, 0.04);
+  }
+
+  private playTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType,
+    gainPeak: number,
+    delaySec = 0,
+  ): void {
+    if (!this.ctx || !this.sfxBus || this.ctx.state !== 'running') return;
+    const t0 = this.ctx.currentTime + delaySec;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const pitchJitter = 0.97 + Math.random() * 0.06;
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart * pitchJitter, t0);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(
+        Math.max(20, freqEnd * pitchJitter),
+        t0 + duration,
+      );
+    }
+
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+
+  private playNoiseBurst(
+    duration: number,
+    filterFreqStart: number,
+    filterFreqEnd: number,
+    gainPeak: number,
+  ): void {
+    if (
+      !this.ctx ||
+      !this.sfxBus ||
+      !this.noiseBuffer ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+    const t0 = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(filterFreqStart, t0);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(80, filterFreqEnd),
+      t0 + duration,
+    );
+    filter.Q.value = 1.6;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t0);
+    gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxBus);
+    src.start(t0);
+    src.stop(t0 + duration + 0.02);
+  }
+
+  public playDriftTierChime(tier: 1 | 2 | 3): void {
+    const freq = tier === 1 ? 523.25 : tier === 2 ? 659.25 : 880;
+    this.playTone(freq, freq * 1.12, 0.14, 'triangle', 0.22);
+  }
+
+  public playBoostWhoosh(strong = false): void {
+    this.playNoiseBurst(strong ? 0.45 : 0.28, 420, strong ? 2400 : 1650, strong ? 0.34 : 0.24);
+    this.playTone(strong ? 140 : 180, strong ? 420 : 340, 0.26, 'sawtooth', 0.16);
+  }
+
+  public playCountdownBeep(isGo: boolean): void {
+    if (isGo) {
+      this.playTone(880, 1046.5, 0.34, 'triangle', 0.32);
+      this.playTone(440, 523.25, 0.34, 'sine', 0.2);
+    } else {
+      this.playTone(440, 440, 0.16, 'triangle', 0.24);
+    }
+  }
+
+  public playLapChime(isFinalLap: boolean): void {
+    if (isFinalLap) {
+      this.playTone(587.33, 587.33, 0.11, 'triangle', 0.24, 0);
+      this.playTone(739.99, 739.99, 0.11, 'triangle', 0.24, 0.1);
+      this.playTone(880, 1174.66, 0.28, 'triangle', 0.28, 0.2);
+    } else {
+      this.playTone(523.25, 523.25, 0.1, 'triangle', 0.22, 0);
+      this.playTone(659.25, 783.99, 0.2, 'triangle', 0.24, 0.1);
+    }
+  }
+
+  public playFinishFanfare(won: boolean): void {
+    const notes = won
+      ? [523.25, 659.25, 783.99, 1046.5]
+      : [440, 523.25, 659.25, 783.99];
+    notes.forEach((n, idx) => {
+      this.playTone(n, n, idx === 3 ? 0.45 : 0.13, 'triangle', 0.26, idx * 0.11);
+    });
+  }
+
+  public playOrbWarning(): void {
+    const now = performance.now();
+    if (now - this.lastOrbWarnMs < 750) return;
+    this.lastOrbWarnMs = now;
+    this.playTone(960, 820, 0.08, 'square', 0.12, 0);
+  }
+
+  public playSkillSfx(
+    type:
+      | 'dash'
+      | 'orb_launch'
+      | 'orb_hit'
+      | 'mine_drop'
+      | 'mine_hit'
+      | 'shield_activate'
+      | 'shield_block'
+      | 'knockback'
+      | 'energy_pad',
+  ): void {
+    switch (type) {
+      case 'dash':
+        this.playBoostWhoosh(true);
+        break;
+      case 'orb_launch':
+        this.playTone(920, 320, 0.22, 'sawtooth', 0.22);
+        break;
+      case 'mine_drop':
+        this.playTone(220, 140, 0.12, 'square', 0.18, 0);
+        this.playTone(580, 580, 0.08, 'sine', 0.14, 0.08);
+        break;
+      case 'orb_hit':
+      case 'mine_hit':
+        this.playNoiseBurst(0.32, 900, 180, 0.36);
+        this.playTone(180, 55, 0.3, 'sawtooth', 0.28);
+        this.playTone(720, 240, 0.35, 'triangle', 0.18, 0.06);
+        break;
+      case 'shield_activate':
+        this.playTone(260, 420, 0.26, 'sine', 0.22);
+        this.playTone(390, 540, 0.26, 'triangle', 0.14, 0.03);
+        break;
+      case 'shield_block':
+      case 'knockback':
+        this.playNoiseBurst(0.28, 1200, 220, 0.32);
+        this.playTone(140, 42, 0.32, 'sine', 0.34);
+        break;
+      case 'energy_pad':
+        this.playTone(659.25, 659.25, 0.08, 'sine', 0.18, 0);
+        this.playTone(987.77, 1318.5, 0.16, 'triangle', 0.22, 0.07);
+        break;
+    }
+  }
+
+  public dispose(): void {
+    window.removeEventListener('pointerdown', this.unlockHandler);
+    window.removeEventListener('keydown', this.unlockHandler);
+    window.removeEventListener('keydown', this.keyMuteHandler);
+    try {
+      this.engineOscMain?.stop();
+      this.engineOscSub?.stop();
+      this.skidNoiseNode?.stop();
+      void this.ctx?.close();
+    } catch {
+      // Ignore cleanup errors
+    }
+    void this.compressor;
+  }
+}

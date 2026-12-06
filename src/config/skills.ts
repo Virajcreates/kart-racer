@@ -1,0 +1,88 @@
+export type SkillId = 'turbo_dash' | 'homing_orb' | 'shock_mine' | 'pulse_shield';
+
+export interface SkillDefinition {
+  readonly id: SkillId;
+  readonly racerId: string;
+  readonly name: string;
+  readonly shortDesc: string;
+  readonly cooldownSeconds: number;
+  readonly durationSeconds: number;
+  readonly colorHex: number;
+  readonly accentCss: string;
+  // Skill-specific parameters
+  readonly dashSpeedBonus?: number;
+  readonly dashBumpMultiplier?: number;
+  readonly orbSpeed?: number;
+  readonly orbRadius?: number;
+  readonly orbLifetime?: number;
+  readonly mineLifetime?: number;
+  readonly maxActiveMines?: number;
+  readonly mineTriggerRadius?: number;
+  readonly spinoutDuration?: number;
+  readonly knockbackSpeed?: number;
+  readonly shieldPulseRadius?: number;
+  readonly shieldPulseKnockback?: number;
+}
+
+export const SKILLS_BY_ID: Record<SkillId, SkillDefinition> = {
+  turbo_dash: {
+    id: 'turbo_dash',
+    racerId: 'racer-apex',
+    name: 'Turbo Dash',
+    shortDesc: '1.6s surge, ignores grass slowdown & bumps rivals harder.',
+    cooldownSeconds: 8.0,
+    durationSeconds: 1.6,
+    colorHex: 0xff453a,
+    accentCss: '#ff453a',
+    dashSpeedBonus: 20,
+    dashBumpMultiplier: 1.85,
+  },
+  homing_orb: {
+    id: 'homing_orb',
+    racerId: 'racer-nova',
+    name: 'Homing Orb',
+    shortDesc: 'Spline-seeking orb that spins out the racer ahead.',
+    cooldownSeconds: 10.0,
+    durationSeconds: 0,
+    colorHex: 0x00e5ff,
+    accentCss: '#00e5ff',
+    orbSpeed: 64,
+    orbRadius: 1.5,
+    orbLifetime: 6.5,
+    spinoutDuration: 1.2,
+  },
+  shock_mine: {
+    id: 'shock_mine',
+    racerId: 'racer-vex',
+    name: 'Shock Mine',
+    shortDesc: 'Drops a 15s hazard behind (max 2) that stuns rivals.',
+    cooldownSeconds: 8.0,
+    durationSeconds: 0,
+    colorHex: 0xc084fc,
+    accentCss: '#c084fc',
+    mineLifetime: 15.0,
+    maxActiveMines: 2,
+    mineTriggerRadius: 2.3,
+    spinoutDuration: 1.2,
+    knockbackSpeed: 12,
+  },
+  pulse_shield: {
+    id: 'pulse_shield',
+    racerId: 'racer-aegis',
+    name: 'Pulse Shield',
+    shortDesc: '3s barrier blocks 1 hit and blasts nearby karts back.',
+    cooldownSeconds: 10.0,
+    durationSeconds: 3.0,
+    colorHex: 0x10b981,
+    accentCss: '#10b981',
+    shieldPulseRadius: 10.0,
+    shieldPulseKnockback: 22,
+  },
+};
+
+export const SKILL_BY_RACER_ID: Record<string, SkillDefinition> = {
+  'racer-apex': SKILLS_BY_ID.turbo_dash,
+  'racer-nova': SKILLS_BY_ID.homing_orb,
+  'racer-vex': SKILLS_BY_ID.shock_mine,
+  'racer-aegis': SKILLS_BY_ID.pulse_shield,
+};
