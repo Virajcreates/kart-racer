@@ -604,15 +604,22 @@ kbd {
 .gp-track-grid,
 .room-track-buttons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 14px;
+}
+
+@media (max-width: 580px) {
+  .gp-track-grid,
+  .room-track-buttons {
+    grid-template-columns: 1fr;
+  }
 }
 
 .gp-track-card {
   position: relative;
   text-align: left;
-  padding: 10px 14px;
+  padding: 9px 11px;
   background: var(--asphalt-card);
   border: 2px solid rgba(248, 250, 252, 0.2);
   box-shadow: 3px 3px 0 #050811;

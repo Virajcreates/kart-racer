@@ -270,9 +270,46 @@ const ORBITAL_TUBE_BLUEPRINT: TrackBlueprint = {
   ],
 };
 
+const CANYON_MIRAGE_BLUEPRINT: TrackBlueprint = {
+  controlPoints: [
+    // Sector 1: Archway Launch Straight heading -Z
+    { position: vec3(0, 0.35, 32), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 0.35, -46), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    // Sector 2: Rolling Dune Crests (0m -> +13m smooth undulations)
+    { position: vec3(26, 8.5, -106), bank: -0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(85, 13.0, -120), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(140, 4.5, -86), bank: -0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(168, 1.5, -26), bank: -0.12, width: DEFAULT_ROAD_WIDTH },
+    // Sector 3: Red-Rock Canyon Switchbacks (left-right-left drift hairpins)
+    { position: vec3(120, 4.0, 11), bank: 0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(76, 7.2, -14), bank: 0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(58, 5.5, 38), bank: -0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(110, 2.2, 66), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(132, 0.8, 114), bank: 0.14, width: DEFAULT_ROAD_WIDTH },
+    // Sector 4: Turquoise Oasis Horseshoe & Twin-Boost Finish Straight
+    { position: vec3(86, 0.2, 156), bank: 0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(20, 0.2, 148), bank: 0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-12, 0.4, 102), bank: 0.08, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 0.35, 68), bank: 0, width: DEFAULT_ROAD_WIDTH },
+  ],
+  boostPadSpecs: [
+    { tCenter: 0.19, lateralOffset: 0.0, width: 5.0, length: 9.5 },
+    { tCenter: 0.62, lateralOffset: -2.0, width: 4.5, length: 9.0 },
+    { tCenter: 0.9, lateralOffset: -3.2, width: 4.5, length: 9.0 },
+    { tCenter: 0.95, lateralOffset: 3.2, width: 4.5, length: 9.0 },
+  ],
+  energyPadSpecs: [
+    { tCenter: 0.11, lateralOffset: 3.6, width: 4.0, length: 7.5 },
+    { tCenter: 0.41, lateralOffset: -4.2, width: 4.0, length: 7.5 },
+    { tCenter: 0.53, lateralOffset: 4.2, width: 4.0, length: 7.5 },
+    { tCenter: 0.77, lateralOffset: -4.2, width: 4.2, length: 7.5 },
+  ],
+};
+
 const BLUEPRINTS_BY_ID: Record<TrackId, TrackBlueprint> = {
   sunset_circuit: SUNSET_CIRCUIT_BLUEPRINT,
   orbital_tube: ORBITAL_TUBE_BLUEPRINT,
+  canyon_mirage: CANYON_MIRAGE_BLUEPRINT,
 };
 
 function evaluateRawSpline(

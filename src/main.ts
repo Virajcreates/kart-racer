@@ -1273,6 +1273,27 @@ function emitKartParticles(): void {
         );
       }
     }
+
+    if (track.id === 'canyon_mirage' && k.isOffRoad && Math.abs(k.speed) > 8) {
+      for (const side of [-1, 1] as const) {
+        const dx = pos.x + right.x * side * 0.72 - fwd.x * 0.82;
+        const dy = pos.y + 0.16;
+        const dz = pos.z + right.z * side * 0.72 - fwd.z * 0.82;
+        particlePool.spawn(
+          dx + (Math.random() - 0.5) * 0.25,
+          dy,
+          dz + (Math.random() - 0.5) * 0.25,
+          -fwd.x * 3.5 + (Math.random() - 0.5) * 2.2,
+          1.2 + Math.random() * 1.6,
+          -fwd.z * 3.5 + (Math.random() - 0.5) * 2.2,
+          0xd9a66c,
+          1.15,
+          1.75,
+          0.34,
+          -2.5,
+        );
+      }
+    }
   }
 }
 

@@ -11,7 +11,8 @@ import {
   type TrackSample,
   type Vec3,
 } from '../sim/TrackMath.ts';
-import type { PropLoader } from './PropLoader.ts';
+import type { TrackId } from '../config/tracks.ts';
+import type { PropId, PropLoader } from './PropLoader.ts';
 
 export interface BuiltTrack {
   readonly group: THREE.Group;
@@ -225,19 +226,129 @@ function createCheckerTexture(cols: number, rows: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createBoostPadShaderMaterial(isOrbital: boolean): THREE.ShaderMaterial {
+function createDesertGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#d48d4e';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle wind-swept sand ripples
+  for (let y = 0; y < 256; y += 16) {
+    ctx.fillStyle = y % 32 === 0 ? 'rgba(255, 224, 178, 0.08)' : 'rgba(138, 63, 28, 0.08)';
+    ctx.fillRect(0, y, 256, 7);
+  }
+
+  for (let i = 0; i < 850; i++) {
+    const x = (i * 83) % 256;
+    const y = (i * 149) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,235,205,0.07)' : 'rgba(110,45,20,0.08)';
+    ctx.fillRect(x, y, 3, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(64, 64);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createDesertRoadTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Sun-baked warm charcoal-ochre rally tarmac
+  ctx.fillStyle = '#3d352e';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle darker racing-line tire grooves
+  const leftGroove = ctx.createLinearGradient(115, 0, 225, 0);
+  leftGroove.addColorStop(0, 'rgba(24, 18, 14, 0)');
+  leftGroove.addColorStop(0.5, 'rgba(24, 18, 14, 0.25)');
+  leftGroove.addColorStop(1, 'rgba(24, 18, 14, 0)');
+  ctx.fillStyle = leftGroove;
+  ctx.fillRect(115, 0, 110, 512);
+
+  const rightGroove = ctx.createLinearGradient(287, 0, 397, 0);
+  rightGroove.addColorStop(0, 'rgba(24, 18, 14, 0)');
+  rightGroove.addColorStop(0.5, 'rgba(24, 18, 14, 0.25)');
+  rightGroove.addColorStop(1, 'rgba(24, 18, 14, 0)');
+  ctx.fillStyle = rightGroove;
+  ctx.fillRect(287, 0, 110, 512);
+
+  // Wind-blown golden sand drifts encroaching along road edges
+  const leftSand = ctx.createLinearGradient(0, 0, 86, 0);
+  leftSand.addColorStop(0, 'rgba(218, 148, 82, 0.52)');
+  leftSand.addColorStop(0.65, 'rgba(218, 148, 82, 0.14)');
+  leftSand.addColorStop(1, 'rgba(218, 148, 82, 0)');
+  ctx.fillStyle = leftSand;
+  ctx.fillRect(0, 0, 86, 512);
+
+  const rightSand = ctx.createLinearGradient(512, 0, 426, 0);
+  rightSand.addColorStop(0, 'rgba(218, 148, 82, 0.52)');
+  rightSand.addColorStop(0.65, 'rgba(218, 148, 82, 0.14)');
+  rightSand.addColorStop(1, 'rgba(218, 148, 82, 0)');
+  ctx.fillStyle = rightSand;
+  ctx.fillRect(426, 0, 86, 512);
+
+  // Warm aggregate grit
+  for (let i = 0; i < 4200; i++) {
+    const x = (i * 97 + 17) % 512;
+    const y = (i * 193 + 31) % 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(245,205,155,0.06)' : 'rgba(18,12,8,0.08)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Faded sun-bleached white + warm amber rally edge stripes
+  ctx.fillStyle = 'rgba(248, 241, 229, 0.86)';
+  ctx.fillRect(10, 0, 11, 512);
+  ctx.fillRect(491, 0, 11, 512);
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.72)';
+  ctx.fillRect(25, 0, 4, 512);
+  ctx.fillRect(483, 0, 4, 512);
+
+  // Dashed desert amber centerline
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.82)';
+  ctx.fillRect(251, 32, 10, 188);
+  ctx.fillRect(251, 288, 10, 188);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
+  const isOrbital = theme === 'orbital_tube';
+  const isCanyon = theme === 'canyon_mirage';
   const baseBg = isOrbital
     ? new THREE.Color(0.03, 0.1, 0.2)
-    : new THREE.Color(0x111c16);
+    : isCanyon
+      ? new THREE.Color(0x281406)
+      : new THREE.Color(0x111c16);
   const chevStart = isOrbital
     ? new THREE.Color(1.0, 0.84, 0.15)
-    : new THREE.Color(0x22c55e);
+    : isCanyon
+      ? new THREE.Color(0xf59e0b)
+      : new THREE.Color(0x22c55e);
   const chevCore = isOrbital
     ? new THREE.Color(0.0, 0.95, 1.0)
-    : new THREE.Color(0x86efac);
+    : isCanyon
+      ? new THREE.Color(0xfef08a)
+      : new THREE.Color(0x86efac);
   const borderCol = isOrbital
     ? new THREE.Color(0.0, 0.95, 1.0)
-    : new THREE.Color(0x22c55e);
+    : isCanyon
+      ? new THREE.Color(0xfbbf24)
+      : new THREE.Color(0x22c55e);
 
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -246,9 +357,9 @@ function createBoostPadShaderMaterial(isOrbital: boolean): THREE.ShaderMaterial 
       uChevStart: { value: chevStart },
       uChevCore: { value: chevCore },
       uBorderCol: { value: borderCol },
-      uChevGain: { value: isOrbital ? 1.22 : 0.96 },
-      uBorderGain: { value: isOrbital ? 1.1 : 0.55 },
-      uBorderMix: { value: isOrbital ? 0.9 : 0.65 },
+      uChevGain: { value: isOrbital ? 1.22 : isCanyon ? 1.18 : 0.96 },
+      uBorderGain: { value: isOrbital ? 1.1 : isCanyon ? 0.95 : 0.55 },
+      uBorderMix: { value: isOrbital ? 0.9 : isCanyon ? 0.85 : 0.65 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -291,10 +402,15 @@ function createBoostPadShaderMaterial(isOrbital: boolean): THREE.ShaderMaterial 
   });
 }
 
-function createEnergyPadShaderMaterial(): THREE.ShaderMaterial {
+function createEnergyPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
+  const isCanyon = theme === 'canyon_mirage';
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
+      uBaseBg: { value: isCanyon ? new THREE.Color(0x061b26) : new THREE.Color(0.09, 0.03, 0.2) },
+      uRingCol: { value: isCanyon ? new THREE.Color(0x06b6d4) : new THREE.Color(0.68, 0.34, 0.98) },
+      uCoreCol: { value: isCanyon ? new THREE.Color(0xc084fc) : new THREE.Color(0.88, 0.52, 1.0) },
+      uAccentCol: { value: isCanyon ? new THREE.Color(0xa855f7) : new THREE.Color(0.2, 0.9, 0.65) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -305,6 +421,10 @@ function createEnergyPadShaderMaterial(): THREE.ShaderMaterial {
     `,
     fragmentShader: `
       uniform float uTime;
+      uniform vec3 uBaseBg;
+      uniform vec3 uRingCol;
+      uniform vec3 uCoreCol;
+      uniform vec3 uAccentCol;
       varying vec2 vUv;
       void main() {
         vec2 p = (vUv - 0.5) * 2.0;
@@ -315,22 +435,57 @@ function createEnergyPadShaderMaterial(): THREE.ShaderMaterial {
         float edgeY = smoothstep(0.88, 0.98, abs(p.y));
         float border = max(edgeX, edgeY);
 
-        // Violet-dominant rotating concentric energy rings (distinct from green boost pads)
         float ringPhase = fract(r * 2.8 - uTime * 1.15);
         float ring = smoothstep(0.18, 0.34, ringPhase) * (1.0 - smoothstep(0.55, 0.75, ringPhase));
         float sweep = 0.5 + 0.5 * sin(ang * 4.0 + uTime * 3.8 + r * 4.0);
         float core = smoothstep(0.32, 0.08, r);
 
-        vec3 baseBg = vec3(0.09, 0.03, 0.20);
-        vec3 violetCol = vec3(0.68, 0.34, 0.98);
-        vec3 magentaCore = vec3(0.88, 0.52, 1.0);
-        vec3 emeraldAccent = vec3(0.20, 0.90, 0.65);
+        vec3 energyCol = mix(uRingCol, uAccentCol, sweep * 0.36);
+        vec3 col = uBaseBg;
+        col = mix(col, energyCol * 1.18, ring * smoothstep(0.95, 0.7, r));
+        col += uCoreCol * core * (0.65 + 0.25 * sin(uTime * 6.0));
+        col = mix(col, uRingCol * 1.1, border * 0.9);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
 
-        vec3 energyCol = mix(violetCol, emeraldAccent, sweep * 0.28);
-        vec3 col = baseBg;
-        col = mix(col, energyCol * 1.15, ring * smoothstep(0.95, 0.7, r));
-        col += magentaCore * core * (0.65 + 0.25 * sin(uTime * 6.0));
-        col = mix(col, violetCol * 1.1, border * 0.9);
+function createOasisWaterShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float w1 = sin(vWorldPos.x * 0.45 + uTime * 2.2) * cos(vWorldPos.z * 0.42 - uTime * 1.7);
+        float w2 = sin(r * 16.0 - uTime * 2.8);
+        float ripple = 0.5 + 0.5 * (w1 * 0.65 + w2 * 0.35);
+        float glint = pow(smoothstep(0.55, 0.98, ripple), 3.0);
+
+        vec3 deepTurq = vec3(0.03, 0.44, 0.54);
+        vec3 brightAqua = vec3(0.11, 0.80, 0.84);
+        vec3 shoreFoam = vec3(0.68, 0.96, 0.94);
+
+        vec3 col = mix(deepTurq, brightAqua, smoothstep(0.2, 0.9, r) * 0.55 + ripple * 0.35);
+        col += vec3(1.0, 0.95, 0.80) * glint * 0.55;
+        float shore = smoothstep(0.84, 0.99, r);
+        col = mix(col, shoreFoam, shore * 0.55);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -755,7 +910,40 @@ function pushQuad(
   }
 }
 
-function buildSunsetCurbsAndSkirtGeometry(samples: readonly TrackSample[]): {
+interface CurbTerrainPalette {
+  readonly curbA: readonly [number, number, number];
+  readonly curbB: readonly [number, number, number];
+  readonly shoulder: readonly [number, number, number];
+  readonly barrierA: readonly [number, number, number];
+  readonly barrierB: readonly [number, number, number];
+  readonly shoulderExtra: number;
+  readonly skirtBottomY: number;
+}
+
+const SUNSET_CURB_PALETTE: CurbTerrainPalette = {
+  curbA: [0.88, 0.14, 0.14],
+  curbB: [0.96, 0.96, 0.96],
+  shoulder: [0.27, 0.56, 0.24],
+  barrierA: [0.86, 0.22, 0.22],
+  barrierB: [0.92, 0.93, 0.95],
+  shoulderExtra: SHOULDER_EXTRA,
+  skirtBottomY: SKIRT_BOTTOM_Y,
+};
+
+const CANYON_CURB_PALETTE: CurbTerrainPalette = {
+  curbA: [0.85, 0.34, 0.18],
+  curbB: [0.96, 0.87, 0.72],
+  shoulder: [0.78, 0.48, 0.26],
+  barrierA: [0.46, 0.29, 0.17],
+  barrierB: [0.86, 0.52, 0.12],
+  shoulderExtra: 1.65,
+  skirtBottomY: -5.5,
+};
+
+function buildLandCurbsAndSkirtGeometry(
+  samples: readonly TrackSample[],
+  palette: CurbTerrainPalette,
+): {
   curbGeo: THREE.BufferGeometry;
   shoulderGeo: THREE.BufferGeometry;
   barrierGeo: THREE.BufferGeometry;
@@ -774,10 +962,8 @@ function buildSunsetCurbsAndSkirtGeometry(samples: readonly TrackSample[]): {
     const s0 = samples[i];
     const s1 = samples[(i + 1) % n];
 
-    const isRed = i % 2 === 0;
-    const r = isRed ? 0.88 : 0.96;
-    const g = isRed ? 0.14 : 0.96;
-    const b = isRed ? 0.14 : 0.96;
+    const isA = i % 2 === 0;
+    const [r, g, b] = isA ? palette.curbA : palette.curbB;
 
     const hw0 = s0.roadWidth * 0.5;
     const hw1 = s1.roadWidth * 0.5;
@@ -812,18 +998,17 @@ function buildSunsetCurbsAndSkirtGeometry(samples: readonly TrackSample[]): {
     );
     pushQuad(curbPositions, curbColors, rInner0, rOuter0, rInner1, rOuter1, r, g, b);
 
-    const lShOuter0 = subOffset(s0.position, s0.right, hw0 + CURB_WIDTH + SHOULDER_EXTRA);
-    const lShOuter1 = subOffset(s1.position, s1.right, hw1 + CURB_WIDTH + SHOULDER_EXTRA);
-    pushQuad(shoulderPositions, shoulderColors, lShOuter0, lOuter0, lShOuter1, lOuter1, 0.27, 0.56, 0.24);
+    const [sr, sg, sb] = palette.shoulder;
+    const lShOuter0 = subOffset(s0.position, s0.right, hw0 + CURB_WIDTH + palette.shoulderExtra);
+    const lShOuter1 = subOffset(s1.position, s1.right, hw1 + CURB_WIDTH + palette.shoulderExtra);
+    pushQuad(shoulderPositions, shoulderColors, lShOuter0, lOuter0, lShOuter1, lOuter1, sr, sg, sb);
 
-    const rShOuter0 = addVec3(s0.position, scaleVec3(s0.right, hw0 + CURB_WIDTH + SHOULDER_EXTRA));
-    const rShOuter1 = addVec3(s1.position, scaleVec3(s1.right, hw1 + CURB_WIDTH + SHOULDER_EXTRA));
-    pushQuad(shoulderPositions, shoulderColors, rOuter0, rShOuter0, rOuter1, rShOuter1, 0.27, 0.56, 0.24);
+    const rShOuter0 = addVec3(s0.position, scaleVec3(s0.right, hw0 + CURB_WIDTH + palette.shoulderExtra));
+    const rShOuter1 = addVec3(s1.position, scaleVec3(s1.right, hw1 + CURB_WIDTH + palette.shoulderExtra));
+    pushQuad(shoulderPositions, shoulderColors, rOuter0, rShOuter0, rOuter1, rShOuter1, sr, sg, sb);
 
     const isAlt = i % 4 < 2;
-    const br = isAlt ? 0.86 : 0.92;
-    const bg = isAlt ? 0.22 : 0.93;
-    const bb = isAlt ? 0.22 : 0.95;
+    const [br, bg, bb] = isAlt ? palette.barrierA : palette.barrierB;
 
     const lWallTop0 = addVec3(lShOuter0, scaleVec3(s0.up, BARRIER_HEIGHT));
     const lWallTop1 = addVec3(lShOuter1, scaleVec3(s1.up, BARRIER_HEIGHT));
@@ -833,8 +1018,8 @@ function buildSunsetCurbsAndSkirtGeometry(samples: readonly TrackSample[]): {
     const rWallTop1 = addVec3(rShOuter1, scaleVec3(s1.up, BARRIER_HEIGHT));
     pushQuad(barrierPositions, barrierColors, rShOuter0, rWallTop0, rShOuter1, rWallTop1, br, bg, bb);
 
-    const lBase0: Vec3 = { x: lShOuter0.x, y: SKIRT_BOTTOM_Y, z: lShOuter0.z };
-    const lBase1: Vec3 = { x: lShOuter1.x, y: SKIRT_BOTTOM_Y, z: lShOuter1.z };
+    const lBase0: Vec3 = { x: lShOuter0.x, y: palette.skirtBottomY, z: lShOuter0.z };
+    const lBase1: Vec3 = { x: lShOuter1.x, y: palette.skirtBottomY, z: lShOuter1.z };
     skirtPositions.push(
       lBase0.x, lBase0.y, lBase0.z,
       lBase1.x, lBase1.y, lBase1.z,
@@ -844,8 +1029,8 @@ function buildSunsetCurbsAndSkirtGeometry(samples: readonly TrackSample[]): {
       lWallTop1.x, lWallTop1.y, lWallTop1.z,
     );
 
-    const rBase0: Vec3 = { x: rShOuter0.x, y: SKIRT_BOTTOM_Y, z: rShOuter0.z };
-    const rBase1: Vec3 = { x: rShOuter1.x, y: SKIRT_BOTTOM_Y, z: rShOuter1.z };
+    const rBase0: Vec3 = { x: rShOuter0.x, y: palette.skirtBottomY, z: rShOuter0.z };
+    const rBase1: Vec3 = { x: rShOuter1.x, y: palette.skirtBottomY, z: rShOuter1.z };
     skirtPositions.push(
       rWallTop0.x, rWallTop0.y, rWallTop0.z,
       rBase0.x, rBase0.y, rBase0.z,
@@ -876,6 +1061,65 @@ function buildSunsetCurbsAndSkirtGeometry(samples: readonly TrackSample[]): {
   skirtGeo.computeVertexNormals();
 
   return { curbGeo, shoulderGeo, barrierGeo, skirtGeo };
+}
+
+function sampleDesertTerrainHeight(
+  track: TrackData,
+  x: number,
+  z: number,
+  oasisX: number,
+  oasisZ: number,
+  oasisRadius: number,
+): number {
+  const wave =
+    Math.sin(x * 0.022) * Math.cos(z * 0.019) * 4.2 +
+    Math.sin((x + z) * 0.013) * 2.4;
+
+  // Sunken oasis basin
+  const dOasis = Math.hypot(x - oasisX, z - oasisZ);
+  let oasisCarve = 0;
+  if (dOasis < oasisRadius + 10) {
+    const t = Math.max(0, Math.min(1, 1 - (dOasis - oasisRadius * 0.6) / (oasisRadius * 0.4 + 10)));
+    oasisCarve = t * t * 3.8;
+  }
+
+  // Keep terrain strictly below road surface near the track corridor (zero Z-fighting or road clipping)
+  const q = queryClosestTrackPoint(track, { x, y: 0, z });
+  const clearRadius = q.roadWidth * 0.5 + 8.5;
+  const blendRadius = clearRadius + 18.0;
+  const dist = q.distanceFromCenter;
+  const rawY = Math.max(-3.6, wave - oasisCarve);
+  const trackSafeFloor = q.point.y - 0.65;
+
+  if (dist <= clearRadius) {
+    return Math.min(trackSafeFloor, -0.35);
+  }
+  if (dist < blendRadius) {
+    const blend = (dist - clearRadius) / (blendRadius - clearRadius);
+    const smooth = blend * blend * (3 - 2 * blend);
+    const floor = Math.min(trackSafeFloor, -0.35);
+    return floor + (Math.min(rawY, trackSafeFloor + smooth * 14) - floor) * smooth;
+  }
+  return rawY;
+}
+
+function buildDesertDuneTerrainGeometry(
+  track: TrackData,
+  oasisX: number,
+  oasisZ: number,
+  oasisRadius: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(860, 860, 76, 76);
+  geo.rotateX(-Math.PI / 2);
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vz = posAttr.getZ(i);
+    posAttr.setY(i, sampleDesertTerrainHeight(track, vx, vz, oasisX, oasisZ, oasisRadius));
+  }
+  posAttr.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildOrbitalDeckStructures(samples: readonly TrackSample[]): {
@@ -1105,7 +1349,7 @@ function buildMergedPadsGeometry(
 
 function buildInstancedPropGroup(
   propLoader: PropLoader,
-  propId: 'pine_tree' | 'asteroid_rock' | 'orbital_beacon',
+  propId: PropId,
   transforms: readonly THREE.Matrix4[],
   options: { castShadow: boolean; receiveShadow: boolean; namePrefix: string },
 ): { group: THREE.Group; instances: THREE.InstancedMesh[] } | null {
@@ -1156,9 +1400,14 @@ export function buildTrackScene(
   }
 
   const isOrbital = track.id === 'orbital_tube';
+  const isCanyon = track.id === 'canyon_mirage';
 
   // 1. Road ribbon
-  const roadTex = isOrbital ? createSpaceDeckTexture() : createRoadTexture();
+  const roadTex = isOrbital
+    ? createSpaceDeckTexture()
+    : isCanyon
+      ? createDesertRoadTexture()
+      : createRoadTexture();
   textures.push(roadTex);
   const roadGeo = isOrbital
     ? buildSplitRoadRibbonGeometry(renderSamples, track.totalLength, TUBE_GLASS_STRIP_HALF_W)
@@ -1166,8 +1415,8 @@ export function buildTrackScene(
   geometries.push(roadGeo);
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadTex,
-    roughness: isOrbital ? 0.45 : 0.85,
-    metalness: isOrbital ? 0.32 : 0.06,
+    roughness: isOrbital ? 0.45 : isCanyon ? 0.88 : 0.85,
+    metalness: isOrbital ? 0.32 : 0.05,
   });
   materials.push(roadMat);
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -1229,9 +1478,9 @@ export function buildTrackScene(
     const pillarGeo = new THREE.BoxGeometry(0.7, 6.2, 0.7);
     const bannerGeo = new THREE.BoxGeometry(startSample.roadWidth + 2.4, 1.4, 0.6);
     const pillarMat = new THREE.MeshStandardMaterial({
-      color: isOrbital ? 0x06b6d4 : 0xd93838,
+      color: isOrbital ? 0x06b6d4 : isCanyon ? 0x6d4528 : 0xd93838,
       emissive: isOrbital ? 0x064e63 : 0x000000,
-      roughness: 0.45,
+      roughness: isCanyon ? 0.82 : 0.45,
     });
     const bannerMat = new THREE.MeshStandardMaterial({
       map: checkerTex,
@@ -1279,8 +1528,9 @@ export function buildTrackScene(
       (fallback.gantryGroup.children[2] as THREE.Mesh).material as THREE.Material,
     );
   } else {
+    const gantryPropId: PropId = isCanyon ? 'start_gantry_desert' : 'start_gantry_sunset';
     const mountGantryGlb = (model: THREE.Group) => {
-      model.name = 'start-gantry-sunset';
+      model.name = isCanyon ? 'start-gantry-desert' : 'start-gantry-sunset';
       model.position.copy(toThreeVec(startSample.position));
       model.quaternion.setFromRotationMatrix(startBasis);
       model.traverse((obj) => {
@@ -1292,16 +1542,16 @@ export function buildTrackScene(
       group.add(model);
     };
 
-    const cachedGantry = propLoader?.cloneProp('start_gantry_sunset') ?? null;
+    const cachedGantry = propLoader?.cloneProp(gantryPropId) ?? null;
     if (cachedGantry) {
       mountGantryGlb(cachedGantry);
     } else {
       const fb = buildFallbackGantry();
       group.add(fb.gantryGroup);
       if (propLoader) {
-        void propLoader.loadOne('start_gantry_sunset').then((loaded) => {
+        void propLoader.loadOne(gantryPropId).then((loaded) => {
           if (disposed || !loaded) return;
-          const clone = propLoader.cloneProp('start_gantry_sunset');
+          const clone = propLoader.cloneProp(gantryPropId);
           if (!clone) return;
           group.remove(fb.gantryGroup);
           fb.dispose();
@@ -1323,7 +1573,7 @@ export function buildTrackScene(
   // 3. Merged Boost Pads + Energy Charge Pads (animated ShaderMaterials, 2 draw calls total!)
   if (track.boostPads.length > 0) {
     const boostGeo = buildMergedPadsGeometry(track, track.boostPads);
-    const boostMat = createBoostPadShaderMaterial(isOrbital);
+    const boostMat = createBoostPadShaderMaterial(track.id);
     geometries.push(boostGeo);
     materials.push(boostMat);
     animatedShaderMats.push(boostMat);
@@ -1334,7 +1584,7 @@ export function buildTrackScene(
 
   if (track.energyPads.length > 0) {
     const energyGeo = buildMergedPadsGeometry(track, track.energyPads);
-    const energyMat = createEnergyPadShaderMaterial();
+    const energyMat = createEnergyPadShaderMaterial(track.id);
     geometries.push(energyGeo);
     materials.push(energyMat);
     animatedShaderMats.push(energyMat);
@@ -1344,7 +1594,218 @@ export function buildTrackScene(
   }
 
   // 4. Track-specific geometry & exterior environment
-  if (!isOrbital) {
+  if (isCanyon) {
+    // --- CANYON MIRAGE (DESERT CANYON & OASIS) ---
+    const oasisX = 48;
+    const oasisZ = 108;
+    const oasisRadius = 26;
+
+    const desertTex = createDesertGroundTexture();
+    textures.push(desertTex);
+    const groundGeo = buildDesertDuneTerrainGeometry(track, oasisX, oasisZ, oasisRadius);
+    geometries.push(groundGeo);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: desertTex,
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+    materials.push(groundMat);
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.name = 'desert-ground';
+    groundMesh.receiveShadow = true;
+    group.add(groundMesh);
+
+    // Shimmering Turquoise Oasis Lagoon
+    const waterGeo = new THREE.CircleGeometry(oasisRadius, 36);
+    waterGeo.rotateX(-Math.PI / 2);
+    geometries.push(waterGeo);
+    const waterMat = createOasisWaterShaderMaterial();
+    materials.push(waterMat);
+    animatedShaderMats.push(waterMat);
+    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+    waterMesh.name = 'canyon-oasis-lagoon';
+    waterMesh.position.set(oasisX, -1.55, oasisZ);
+    group.add(waterMesh);
+
+    const { curbGeo, shoulderGeo, barrierGeo, skirtGeo } =
+      buildLandCurbsAndSkirtGeometry(renderSamples, CANYON_CURB_PALETTE);
+    geometries.push(curbGeo, shoulderGeo, barrierGeo, skirtGeo);
+    const curbMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    const shoulderMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0,
+    });
+    const barrierMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.68,
+      metalness: 0.12,
+    });
+    const skirtMat = new THREE.MeshStandardMaterial({
+      color: 0xa64d2b,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+    materials.push(curbMat, shoulderMat, barrierMat, skirtMat);
+
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.name = 'track-curbs';
+    curbMesh.receiveShadow = true;
+    const shoulderMesh = new THREE.Mesh(shoulderGeo, shoulderMat);
+    shoulderMesh.name = 'track-shoulder';
+    shoulderMesh.receiveShadow = true;
+    const barrierMesh = new THREE.Mesh(barrierGeo, barrierMat);
+    barrierMesh.name = 'track-barriers';
+    barrierMesh.receiveShadow = true;
+    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    skirtMesh.name = 'track-skirt';
+    skirtMesh.receiveShadow = true;
+    group.add(curbMesh, shoulderMesh, barrierMesh, skirtMesh);
+
+    const mountInstancedDesertProp = (
+      propId: PropId,
+      transforms: readonly THREE.Matrix4[],
+      options: { castShadow: boolean; receiveShadow: boolean; namePrefix: string },
+    ) => {
+      if (!propLoader || transforms.length === 0) return;
+      const built = buildInstancedPropGroup(propLoader, propId, transforms, options);
+      if (built) {
+        group.add(built.group);
+        instancedMeshes.push(...built.instances);
+      } else {
+        void propLoader.loadOne(propId).then((loaded) => {
+          if (disposed || !loaded) return;
+          const inst = buildInstancedPropGroup(propLoader, propId, transforms, options);
+          if (!inst) return;
+          group.add(inst.group);
+          instancedMeshes.push(...inst.instances);
+        });
+      }
+    };
+
+    // 2 Towering Sandstone Arches straddling straight/gentle road sections (inner span 27.7m, height 14m)
+    const archTransforms: THREE.Matrix4[] = [];
+    const archBasis = new THREE.Matrix4();
+    for (const archT of [0.055, 0.89]) {
+      const s = getTrackPointAtT(track, archT);
+      archBasis.makeBasis(
+        toThreeVec(s.right),
+        toThreeVec(s.up),
+        toThreeVec(scaleVec3(s.tangent, -1)),
+      );
+      archBasis.setPosition(s.position.x, s.position.y - 0.15, s.position.z);
+      archTransforms.push(archBasis.clone());
+    }
+    mountInstancedDesertProp('sandstone_arch', archTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'canyon-sandstone-arches',
+    });
+
+    // Instanced Distant Canyon Mesas (perimeter skyline, strictly >= 36m from road)
+    const mesaTransforms: THREE.Matrix4[] = [];
+    const dDummy = new THREE.Object3D();
+    for (let i = 0; i < 26 && mesaTransforms.length < 18; i++) {
+      const ang = (i / 26) * Math.PI * 2 + 0.12;
+      const rad = 185 + ((i * 37) % 95);
+      const cx = 64 + Math.cos(ang) * rad;
+      const cz = 18 + Math.sin(ang) * rad;
+      const q = queryClosestTrackPoint(track, { x: cx, y: 0, z: cz });
+      if (q.distanceFromCenter >= 36) {
+        const y = sampleDesertTerrainHeight(track, cx, cz, oasisX, oasisZ, oasisRadius) - 0.5;
+        dDummy.position.set(cx, y, cz);
+        dDummy.rotation.set(0, (i * 1.13) % (Math.PI * 2), 0);
+        const sc = 2.6 + ((i * 17) % 6) * 0.55;
+        dDummy.scale.set(sc, sc * (0.9 + (i % 3) * 0.28), sc);
+        dDummy.updateMatrix();
+        mesaTransforms.push(dDummy.matrix.clone());
+      }
+    }
+    mountInstancedDesertProp('desert_mesa', mesaTransforms, {
+      castShadow: false,
+      receiveShadow: true,
+      namePrefix: 'canyon-mesas',
+    });
+
+    // Instanced Saguaro Cacti along desert roadsides (clearance >= roadWidth/2 + 6m, outside oasis water)
+    const cactusTransforms: THREE.Matrix4[] = [];
+    for (let i = 0; i < 64 && cactusTransforms.length < 44; i++) {
+      const t = i / 64;
+      const s = getTrackPointAtT(track, t);
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = 16 + ((i * 19 + (side > 0 ? 5 : 11)) % 22);
+      const cx = s.position.x + s.right.x * side * dist;
+      const cz = s.position.z + s.right.z * side * dist;
+      const q = queryClosestTrackPoint(track, { x: cx, y: 0, z: cz });
+      const dOasis = Math.hypot(cx - oasisX, cz - oasisZ);
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 6.0 && dOasis >= oasisRadius + 4.5) {
+        const y = sampleDesertTerrainHeight(track, cx, cz, oasisX, oasisZ, oasisRadius) - 0.1;
+        dDummy.position.set(cx, y, cz);
+        dDummy.rotation.set(0, (i * 1.71) % (Math.PI * 2), 0);
+        dDummy.scale.setScalar(0.95 + ((i * 11) % 5) * 0.16);
+        dDummy.updateMatrix();
+        cactusTransforms.push(dDummy.matrix.clone());
+      }
+    }
+    mountInstancedDesertProp('saguaro_cactus', cactusTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'canyon-cacti',
+    });
+
+    // Instanced Desert Palms ringing the Oasis Lagoon shoreline
+    const palmTransforms: THREE.Matrix4[] = [];
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2 + (i % 2) * 0.14;
+      const r = oasisRadius + 1.8 + (i % 3) * 2.8;
+      const px = oasisX + Math.cos(ang) * r;
+      const pz = oasisZ + Math.sin(ang) * r;
+      const q = queryClosestTrackPoint(track, { x: px, y: 0, z: pz });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 5.5) {
+        const y = sampleDesertTerrainHeight(track, px, pz, oasisX, oasisZ, oasisRadius) - 0.15;
+        dDummy.position.set(px, y, pz);
+        dDummy.rotation.set(0, ang + Math.PI * 0.5, 0);
+        dDummy.scale.setScalar(0.92 + (i % 4) * 0.12);
+        dDummy.updateMatrix();
+        palmTransforms.push(dDummy.matrix.clone());
+      }
+    }
+    mountInstancedDesertProp('desert_palm', palmTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'canyon-oasis-palms',
+    });
+
+    // Instanced Sandstone Boulder Clusters along canyon curves & oasis shore
+    const boulderTransforms: THREE.Matrix4[] = [];
+    for (let i = 0; i < 52 && boulderTransforms.length < 36; i++) {
+      const t = (i + 0.35) / 52;
+      const s = getTrackPointAtT(track, t);
+      const side = i % 2 === 0 ? -1 : 1;
+      const dist = 15 + ((i * 23) % 20);
+      const bx = s.position.x + s.right.x * side * dist;
+      const bz = s.position.z + s.right.z * side * dist;
+      const q = queryClosestTrackPoint(track, { x: bx, y: 0, z: bz });
+      const dOasis = Math.hypot(bx - oasisX, bz - oasisZ);
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 5.5 && dOasis >= oasisRadius + 1.0) {
+        const y = sampleDesertTerrainHeight(track, bx, bz, oasisX, oasisZ, oasisRadius) - 0.25;
+        dDummy.position.set(bx, y, bz);
+        dDummy.rotation.set(0, (i * 2.17) % (Math.PI * 2), 0);
+        dDummy.scale.setScalar(1.35 + ((i * 7) % 6) * 0.32);
+        dDummy.updateMatrix();
+        boulderTransforms.push(dDummy.matrix.clone());
+      }
+    }
+    mountInstancedDesertProp('desert_boulder_cluster', boulderTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'canyon-boulders',
+    });
+  } else if (!isOrbital) {
     // --- SUNSET CIRCUIT ---
     const grassTex = createGrassTexture();
     textures.push(grassTex);
@@ -1363,7 +1824,7 @@ export function buildTrackScene(
     group.add(groundMesh);
 
     const { curbGeo, shoulderGeo, barrierGeo, skirtGeo } =
-      buildSunsetCurbsAndSkirtGeometry(renderSamples);
+      buildLandCurbsAndSkirtGeometry(renderSamples, SUNSET_CURB_PALETTE);
     geometries.push(curbGeo, shoulderGeo, barrierGeo, skirtGeo);
     const curbMat = new THREE.MeshStandardMaterial({
       vertexColors: true,

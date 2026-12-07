@@ -195,6 +195,44 @@ export class SceneManager {
       pTop.lookAt(0, 0, 0);
 
       envScene.add(pCyan, pMag, pTop);
+    } else if (theme === 'canyon_mirage') {
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0x4b93d8,
+        side: THREE.BackSide,
+      });
+      disposables.push(domeMat);
+      envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+      const panelGeo = new THREE.PlaneGeometry(12, 7);
+      disposables.push(panelGeo);
+
+      const sunPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffda8f).multiplyScalar(2.8),
+        side: THREE.DoubleSide,
+      });
+      const horizonBounceMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffb978).multiplyScalar(1.5),
+        side: THREE.DoubleSide,
+      });
+      const sandBounceMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xc27038).multiplyScalar(1.05),
+        side: THREE.DoubleSide,
+      });
+      disposables.push(sunPanelMat, horizonBounceMat, sandBounceMat);
+
+      const pSun = new THREE.Mesh(panelGeo, sunPanelMat);
+      pSun.position.set(6, 7.5, 5);
+      pSun.lookAt(0, 0, 0);
+
+      const pHorizon = new THREE.Mesh(panelGeo, horizonBounceMat);
+      pHorizon.position.set(-6, 4.5, -5);
+      pHorizon.lookAt(0, 0, 0);
+
+      const pSand = new THREE.Mesh(panelGeo, sandBounceMat);
+      pSand.position.set(0, -7, 0);
+      pSand.lookAt(0, 0, 0);
+
+      envScene.add(pSun, pHorizon, pSand);
     } else {
       const domeMat = new THREE.MeshBasicMaterial({
         color: 0x5aa8e8,
@@ -241,7 +279,8 @@ export class SceneManager {
     const prevTarget = this.envRenderTarget;
     this.envRenderTarget = nextTarget;
     this.scene.environment = nextTarget.texture;
-    this.scene.environmentIntensity = theme === 'orbital_tube' ? 0.92 : 0.85;
+    this.scene.environmentIntensity =
+      theme === 'orbital_tube' ? 0.92 : theme === 'canyon_mirage' ? 0.9 : 0.85;
     if (prevTarget) {
       prevTarget.dispose();
     }
@@ -263,6 +302,19 @@ export class SceneManager {
       this.hemiLight.intensity = 1.05;
       this.sunLight.color.setHex(0xdcecff);
       this.sunLight.intensity = 2.2;
+    } else if (theme === 'canyon_mirage') {
+      const bg = new THREE.Color(0xf7cfa0);
+      this.scene.background = bg;
+      this.scene.fog = new THREE.Fog(0xf5c894, 195, 520);
+      this.skyUniforms.topColor.value.setHex(0x1b66c9);
+      this.skyUniforms.bottomColor.value.setHex(0xffcfa1);
+      this.skyUniforms.nebulaStrength.value = 0.0;
+
+      this.hemiLight.color.setHex(0x9be2ff);
+      this.hemiLight.groundColor.setHex(0xb86635);
+      this.hemiLight.intensity = 1.0;
+      this.sunLight.color.setHex(0xfff1d6);
+      this.sunLight.intensity = 2.65;
     } else {
       const bg = new THREE.Color(0x9ed9ff);
       this.scene.background = bg;

@@ -1,4 +1,4 @@
-export type TrackId = 'sunset_circuit' | 'orbital_tube';
+export type TrackId = 'sunset_circuit' | 'orbital_tube' | 'canyon_mirage';
 
 export interface TrackMeta {
   readonly id: TrackId;
@@ -32,9 +32,20 @@ export const TRACK_CATALOG: readonly TrackMeta[] = [
     wallShoulderWidth: 1.5,
     hasOffRoadSlowdown: false,
   },
+  {
+    id: 'canyon_mirage',
+    name: 'Canyon Mirage',
+    theme: 'canyon_mirage',
+    subtitle: 'Sun-Baked Canyon Switchbacks & Oasis',
+    accentColor: '#f59e0b',
+    lengthLabel: '~893 m',
+    wallShoulderWidth: 2.5,
+    hasOffRoadSlowdown: true,
+  },
 ];
 
 export const TRACKS_BY_ID: Record<TrackId, TrackMeta> = {
   sunset_circuit: TRACK_CATALOG[0],
   orbital_tube: TRACK_CATALOG[1],
+  canyon_mirage: TRACK_CATALOG[2],
 };

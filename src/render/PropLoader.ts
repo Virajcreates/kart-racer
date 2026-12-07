@@ -8,7 +8,13 @@ export type PropId =
   | 'asteroid_rock'
   | 'orbital_beacon'
   | 'shock_mine'
-  | 'homing_orb';
+  | 'homing_orb'
+  | 'sandstone_arch'
+  | 'desert_mesa'
+  | 'saguaro_cactus'
+  | 'desert_palm'
+  | 'desert_boulder_cluster'
+  | 'start_gantry_desert';
 
 export const PROP_IDS: readonly PropId[] = [
   'pine_tree',
@@ -18,6 +24,12 @@ export const PROP_IDS: readonly PropId[] = [
   'orbital_beacon',
   'shock_mine',
   'homing_orb',
+  'sandstone_arch',
+  'desert_mesa',
+  'saguaro_cactus',
+  'desert_palm',
+  'desert_boulder_cluster',
+  'start_gantry_desert',
 ];
 
 export interface MeshPart {
