@@ -224,6 +224,14 @@ export function applyRemoteKartSnapshot(
   k.isDrifting = snap.isDrifting;
   k.boostTimer = snap.boostTimer;
   k.dashTimer = snap.dashTimer;
+  if (snap.dashTimer > 0) {
+    k.boostColorTier = 'dash';
+  } else if (snap.boostTimer <= 0) {
+    k.boostColorTier = 'none';
+  } else if (k.boostColorTier === 'none' || k.boostColorTier === 'dash') {
+    k.boostColorTier =
+      snap.driftTier === 3 ? 'purple' : snap.driftTier === 2 ? 'orange' : 'blue';
+  }
   k.shieldTimer = snap.shieldTimer;
   k.spinoutTimer = snap.spinoutTimer;
   k.knockbackTimer = snap.knockbackTimer;
@@ -272,6 +280,7 @@ export function resetRace(
     target.kart.driftTier = 0;
     target.kart.boostTimer = 0;
     target.kart.boostBonusSpeed = 0;
+    target.kart.boostColorTier = 'none';
     target.kart.hopVelY = 0;
     target.kart.wasDriftPressed = false;
     target.kart.wasSkillPressed = false;

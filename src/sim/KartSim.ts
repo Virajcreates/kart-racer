@@ -20,6 +20,7 @@ import {
 } from './TrackMath.ts';
 
 export type DriftTier = 0 | 1 | 2 | 3;
+export type BoostColorTier = 'none' | 'blue' | 'orange' | 'purple' | 'pad' | 'dash';
 
 export interface KartInputFrame {
   readonly throttle: number;
@@ -55,6 +56,7 @@ export interface KartState {
   driftTier: DriftTier;
   boostTimer: number;
   boostBonusSpeed: number;
+  boostColorTier: BoostColorTier;
   hopVelY: number;
   wasDriftPressed: boolean;
   wasSkillPressed: boolean;
@@ -166,6 +168,7 @@ export function createKartState(
     driftTier: 0,
     boostTimer: 0,
     boostBonusSpeed: 0,
+    boostColorTier: 'none',
     hopVelY: 0,
     wasDriftPressed: false,
     wasSkillPressed: false,
@@ -210,6 +213,7 @@ export function resetKartToGrid(
   state.driftTier = 0;
   state.boostTimer = 0;
   state.boostBonusSpeed = 0;
+  state.boostColorTier = 'none';
   state.hopVelY = 0;
   state.wasDriftPressed = false;
   state.wasSkillPressed = false;
@@ -289,6 +293,13 @@ export function stepKart(
       state.boostBonusSpeed = 0;
     }
   }
+  if (state.dashTimer > 0) {
+    state.boostColorTier = 'dash';
+  } else if (state.boostTimer <= 0) {
+    state.boostColorTier = 'none';
+  } else if (state.boostColorTier === 'dash' || state.boostColorTier === 'none') {
+    state.boostColorTier = 'blue';
+  }
 
   // Spin-out stun disables throttle/steering briefly and rotates visual chassis
   const wasSpinningOut = state.spinoutTimer > 0;
@@ -347,6 +358,10 @@ export function stepKart(
         state.boostTimer = Math.max(state.boostTimer, duration);
         state.boostBonusSpeed = Math.max(state.boostBonusSpeed, bonus);
         state.speed = Math.max(state.speed, tuning.maxSpeed + bonus * 0.75);
+        if (state.dashTimer <= 0) {
+          state.boostColorTier =
+            state.driftTier === 3 ? 'purple' : state.driftTier === 2 ? 'orange' : 'blue';
+        }
       }
       state.isDrifting = false;
       state.driftDir = 0;
@@ -558,6 +573,9 @@ export function stepKart(
       state.boostBonusSpeed,
       tuning.boostPadSpeedBonus,
     );
+    if (state.dashTimer <= 0) {
+      state.boostColorTier = 'pad';
+    }
     state.speed = Math.max(state.speed, tuning.maxSpeed + tuning.boostPadSpeedBonus * 0.8);
     const boostForward = forwardFromYaw(state.pose.yaw);
     if (dotVec3(state.velocity, boostForward) < state.speed) {

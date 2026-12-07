@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { DriftTier, KartPose, KartState } from '../sim/KartSim.ts';
+import type { BoostColorTier, DriftTier, KartPose, KartState } from '../sim/KartSim.ts';
 import type { LoadedKartNodes } from './KartLoader.ts';
 
 export interface KartView {
@@ -11,10 +11,31 @@ export interface KartView {
   dispose(): void;
 }
 
-const DRIFT_COLORS: Record<Exclude<DriftTier, 0>, number> = {
-  1: 0x38bdf8, // Tier 1 Blue
-  2: 0xf97316, // Tier 2 Orange
-  3: 0xc084fc, // Tier 3 Purple
+const DRIFT_OUTER_COLORS: Record<Exclude<DriftTier, 0>, number> = {
+  1: 0x38bdf8, // Tier 1 Electric Blue
+  2: 0xf97316, // Tier 2 Blazing Orange
+  3: 0xc084fc, // Tier 3 Plasma Purple
+};
+
+const DRIFT_CORE_COLORS: Record<Exclude<DriftTier, 0>, number> = {
+  1: 0xe0f2fe,
+  2: 0xfef08a,
+  3: 0xffffff,
+};
+
+interface FlamePalette {
+  readonly outer: number;
+  readonly mid: number;
+  readonly radiusScale: number;
+  readonly lengthScale: number;
+}
+
+const BOOST_FLAME_PALETTES: Record<Exclude<BoostColorTier, 'none'>, FlamePalette> = {
+  blue: { outer: 0x2563eb, mid: 0x38bdf8, radiusScale: 1.0, lengthScale: 1.05 },
+  orange: { outer: 0xea580c, mid: 0xfbbf24, radiusScale: 1.18, lengthScale: 1.34 },
+  purple: { outer: 0x9333ea, mid: 0xf0abfc, radiusScale: 1.38, lengthScale: 1.66 },
+  pad: { outer: 0x00d8ff, mid: 0xfef08a, radiusScale: 1.22, lengthScale: 1.38 },
+  dash: { outer: 0xff2d20, mid: 0xffd60a, radiusScale: 1.46, lengthScale: 1.72 },
 };
 
 const TRIM_BY_COLOR: Record<number, number> = {
@@ -27,7 +48,6 @@ const TRIM_BY_COLOR: Record<number, number> = {
 function mergeSubparts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const normalized = parts.map((g) => {
     const nonIndexed = g.index ? g.toNonIndexed() : g.clone();
-    // Ensure consistent attributes (position + normal)
     for (const key of Object.keys(nonIndexed.attributes)) {
       if (key !== 'position' && key !== 'normal') {
         nonIndexed.deleteAttribute(key);
@@ -52,6 +72,52 @@ function wrapFrontWheelInSteerPivot(wheel: THREE.Object3D): THREE.Group {
   }
   steerPivot.add(wheel);
   return steerPivot;
+}
+
+function createBoostPlumeShaderMaterial(): {
+  material: THREE.ShaderMaterial;
+  uniforms: {
+    uTime: { value: number };
+    uColorOuter: { value: THREE.Color };
+    uColorMid: { value: THREE.Color };
+  };
+} {
+  const uniforms = {
+    uTime: { value: 0 },
+    uColorOuter: { value: new THREE.Color(0x2563eb) },
+    uColorMid: { value: new THREE.Color(0x38bdf8) },
+  };
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorOuter;
+      uniform vec3 uColorMid;
+      varying vec2 vUv;
+      void main() {
+        // vUv.y = 0 at base (exhaust tip), 1 at tail tip
+        float axial = clamp(1.0 - vUv.y, 0.0, 1.0);
+        float tongue = 0.55 + 0.45 * sin(vUv.x * 18.8495 - uTime * 28.0 + vUv.y * 9.0);
+        float flicker = 0.8 + 0.2 * sin(uTime * 46.0 + vUv.y * 12.0);
+        vec3 col = mix(uColorOuter, uColorMid, smoothstep(0.15, 0.78, axial * tongue));
+        col = mix(col, vec3(1.0), smoothstep(0.68, 0.98, axial) * 0.6);
+        float alpha = smoothstep(0.0, 0.25, axial) * pow(axial, 0.65) * (0.68 + 0.32 * tongue) * flicker;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  return { material, uniforms };
 }
 
 export function createPlaceholderKart(color = 0xff3b30): KartView {
@@ -121,17 +187,98 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
     wheelMat,
   );
 
-  const sparkMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  const boostMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
-  const shieldMat = new THREE.MeshBasicMaterial({
-    color: 0x10b981,
+  const sparkOuterMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const sparkCoreMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+  const flameCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const { material: flamePlumeMat, uniforms: flameUniforms } =
+    createBoostPlumeShaderMaterial();
+  const shockRingMat = new THREE.MeshBasicMaterial({
+    color: 0xf0abfc,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  vfxMaterials.push(sparkMat, boostMat, shieldMat);
 
-  // Wheel geometry (merged tire + hub with 2 material groups = 1 draw call per wheel!)
+  const shieldUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.72 },
+    uColorCore: { value: new THREE.Color(0x10b981) },
+    uColorRim: { value: new THREE.Color(0x6ee7b7) },
+  };
+  const shieldMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: shieldUniforms,
+    vertexShader: `
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying vec3 vLocalDir;
+      void main() {
+        vLocalDir = normalize(position);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uColorCore;
+      uniform vec3 uColorRim;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying vec3 vLocalDir;
+
+      float hexDist(vec2 p) {
+        p = abs(p);
+        float c = dot(p, normalize(vec2(1.0, 1.73205)));
+        return max(c, p.x);
+      }
+
+      float hexGrid(vec2 uv) {
+        vec2 r = vec2(1.0, 1.73205);
+        vec2 h = r * 0.5;
+        vec2 a = mod(uv, r) - h;
+        vec2 b = mod(uv - h, r) - h;
+        vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+        float d = 0.5 - hexDist(gv);
+        return smoothstep(0.06, 0.0, d);
+      }
+
+      void main() {
+        vec3 N = normalize(vNormalView);
+        vec3 V = normalize(vViewPos);
+        float fresnel = pow(1.0 - abs(dot(N, V)), 2.2);
+
+        vec3 w = abs(vLocalDir);
+        w = pow(w, vec3(4.0));
+        w /= (w.x + w.y + w.z + 1e-4);
+        float hx = hexGrid(vLocalDir.yz * 5.2);
+        float hy = hexGrid(vLocalDir.xz * 5.2);
+        float hz = hexGrid(vLocalDir.xy * 5.2);
+        float hexLine = hx * w.x + hy * w.y + hz * w.z;
+
+        float wave = 0.5 + 0.5 * sin(vLocalDir.y * 10.0 - uTime * 6.0);
+        vec3 col = mix(uColorCore, uColorRim, clamp(fresnel * 0.85 + hexLine * 0.65 + wave * 0.2, 0.0, 1.0));
+        float alpha = clamp(0.08 + fresnel * 0.58 + hexLine * (0.28 + 0.16 * wave), 0.0, 0.92) * uOpacity;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  vfxMaterials.push(
+    sparkOuterMat,
+    sparkCoreMat,
+    flameCoreMat,
+    flamePlumeMat,
+    shockRingMat,
+    shieldMat,
+  );
+
+  // Wheel geometry (merged tire + hub)
   const tireRaw = new THREE.CylinderGeometry(0.28, 0.28, 0.27, 12);
   tireRaw.rotateZ(Math.PI / 2);
   const hubRaw = new THREE.CylinderGeometry(0.14, 0.14, 0.29, 8);
@@ -176,16 +323,13 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
     wheelMeshes.push(wheelMesh);
   }
 
-  // Merged primary body shell (tub + tapered nose + rear wing endplates) -> 1 draw call
   const tubPart = new THREE.BoxGeometry(0.96, 0.3, 1.75);
   tubPart.translate(0, 0.33, 0.05);
-
   const nosePart = new THREE.CylinderGeometry(0.24, 0.48, 0.82, 4);
   nosePart.rotateY(Math.PI / 4);
   nosePart.rotateX(-Math.PI / 2);
   nosePart.scale(1.15, 0.45, 1.0);
   nosePart.translate(0, 0.33, -1.06);
-
   const lEndPart = new THREE.BoxGeometry(0.07, 0.24, 0.38);
   lEndPart.translate(-0.68, 0.86, 0.96);
   const rEndPart = new THREE.BoxGeometry(0.07, 0.24, 0.38);
@@ -198,7 +342,6 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   bodyMesh.receiveShadow = true;
   placeholderRoot.add(bodyMesh);
 
-  // Merged accent trim (front wing + left/right side pods + rear spoiler wing) -> 1 draw call
   const frontWingPart = new THREE.BoxGeometry(1.36, 0.08, 0.34);
   frontWingPart.translate(0, 0.22, -1.24);
   const lPodPart = new THREE.BoxGeometry(0.26, 0.24, 1.02);
@@ -215,7 +358,6 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   trimMesh.receiveShadow = true;
   placeholderRoot.add(trimMesh);
 
-  // Merged dark metal frame (rear engine block + wing struts + steering column) -> 1 draw call
   const enginePart = new THREE.BoxGeometry(0.76, 0.34, 0.52);
   enginePart.translate(0, 0.44, 0.8);
   const lStrutPart = new THREE.BoxGeometry(0.08, 0.34, 0.16);
@@ -232,7 +374,6 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   metalMesh.castShadow = true;
   placeholderRoot.add(metalMesh);
 
-  // Merged dual chrome exhaust pipes -> 1 draw call
   const lPipePart = new THREE.CylinderGeometry(0.08, 0.1, 0.46, 8);
   lPipePart.rotateX(Math.PI / 2 - 0.25);
   lPipePart.translate(-0.26, 0.48, 1.14);
@@ -243,7 +384,6 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   placeholderGeometries.push(pipesGeo);
   placeholderRoot.add(new THREE.Mesh(pipesGeo, chromeMat));
 
-  // Steering wheel (rotates with steerVisual on placeholder)
   const steerWheelGeo = new THREE.TorusGeometry(0.14, 0.03, 6, 12);
   placeholderGeometries.push(steerWheelGeo);
   let steerWheelMesh: THREE.Mesh | null = new THREE.Mesh(steerWheelGeo, darkMetalMat);
@@ -251,7 +391,6 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   steerWheelMesh.rotation.x = -0.5;
   placeholderRoot.add(steerWheelMesh);
 
-  // Stylized Driver torso + helmet + visor (leans into turns)
   const torsoGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.44, 8);
   const helmetGeo = new THREE.IcosahedronGeometry(0.24, 1);
   const visorGeo = new THREE.BoxGeometry(0.34, 0.12, 0.16);
@@ -274,37 +413,65 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   exhaustRightAnchor.position.set(0.26, 0.48, 1.24);
   chassisPivot.add(exhaustLeftAnchor, exhaustRightAnchor);
 
-  // Rear drift sparks (attached to exhaust anchors)
-  const sparkGeo = new THREE.OctahedronGeometry(0.24, 0);
-  vfxGeometries.push(sparkGeo);
-  const leftSpark = new THREE.Mesh(sparkGeo, sparkMat);
-  leftSpark.position.set(-0.52, -0.24, -0.22);
-  leftSpark.renderOrder = 2;
-  leftSpark.visible = false;
-  const rightSpark = new THREE.Mesh(sparkGeo, sparkMat);
-  rightSpark.position.set(0.52, -0.24, -0.22);
-  rightSpark.renderOrder = 2;
-  rightSpark.visible = false;
-  exhaustLeftAnchor.add(leftSpark);
-  exhaustRightAnchor.add(rightSpark);
+  // Layered drift charge spark flares (outer jagged flare + inner bright core)
+  const sparkOuterGeo = new THREE.OctahedronGeometry(0.25, 0);
+  const sparkCoreGeo = new THREE.IcosahedronGeometry(0.13, 0);
+  vfxGeometries.push(sparkOuterGeo, sparkCoreGeo);
 
-  // Dual exhaust boost flames (attached to exhaust anchors)
-  const flameGeo = new THREE.ConeGeometry(0.15, 0.8, 8);
-  flameGeo.rotateX(Math.PI / 2);
-  vfxGeometries.push(flameGeo);
-  const leftFlame = new THREE.Mesh(flameGeo, boostMat);
-  leftFlame.position.set(0, 0, 0.34);
-  leftFlame.renderOrder = 2;
-  leftFlame.visible = false;
-  const rightFlame = new THREE.Mesh(flameGeo, boostMat);
-  rightFlame.position.set(0, 0, 0.34);
-  rightFlame.renderOrder = 2;
-  rightFlame.visible = false;
+  const makeSparkCluster = (offsetX: number) => {
+    const cluster = new THREE.Group();
+    cluster.position.set(offsetX, -0.18, -0.32);
+    cluster.visible = false;
+    const outer = new THREE.Mesh(sparkOuterGeo, sparkOuterMat);
+    const core = new THREE.Mesh(sparkCoreGeo, sparkCoreMat);
+    outer.renderOrder = 2;
+    core.renderOrder = 3;
+    cluster.add(outer, core);
+    return { cluster, outer, core };
+  };
+  const leftSpark = makeSparkCluster(-0.44);
+  const rightSpark = makeSparkCluster(0.44);
+  exhaustLeftAnchor.add(leftSpark.cluster);
+  exhaustRightAnchor.add(rightSpark.cluster);
+
+  // 2-Layer animated shader exhaust flames (inner white-hot core + flickering outer plume)
+  const flamePlumeGeo = new THREE.ConeGeometry(0.18, 0.96, 10, 1, true);
+  flamePlumeGeo.translate(0, -0.48, 0);
+  flamePlumeGeo.rotateX(-Math.PI / 2); // Tip at Z = +0.96 (trailing backward), base at Z = 0
+  const flameCoreGeo = new THREE.ConeGeometry(0.082, 0.52, 8);
+  flameCoreGeo.translate(0, -0.26, 0);
+  flameCoreGeo.rotateX(-Math.PI / 2);
+  vfxGeometries.push(flamePlumeGeo, flameCoreGeo);
+
+  const makeFlameGroup = () => {
+    const flameGroup = new THREE.Group();
+    flameGroup.visible = false;
+    const plume = new THREE.Mesh(flamePlumeGeo, flamePlumeMat);
+    const core = new THREE.Mesh(flameCoreGeo, flameCoreMat);
+    plume.renderOrder = 2;
+    core.renderOrder = 2;
+    flameGroup.add(plume, core);
+    return flameGroup;
+  };
+  const leftFlame = makeFlameGroup();
+  const rightFlame = makeFlameGroup();
   exhaustLeftAnchor.add(leftFlame);
   exhaustRightAnchor.add(rightFlame);
 
+  // Purple Ultra-Turbo exhaust shock-ring pop
+  const shockRingGeo = new THREE.RingGeometry(0.14, 0.28, 16);
+  vfxGeometries.push(shockRingGeo);
+  const leftShockRing = new THREE.Mesh(shockRingGeo, shockRingMat);
+  leftShockRing.renderOrder = 3;
+  leftShockRing.visible = false;
+  const rightShockRing = new THREE.Mesh(shockRingGeo, shockRingMat);
+  rightShockRing.renderOrder = 3;
+  rightShockRing.visible = false;
+  exhaustLeftAnchor.add(leftShockRing);
+  exhaustRightAnchor.add(rightShockRing);
+
   // Translucent Aegis Pulse Shield dome (renderOrder=6 < orbital-glass-tube renderOrder=10)
-  const shieldGeo = new THREE.SphereGeometry(1.65, 16, 12);
+  const shieldGeo = new THREE.SphereGeometry(1.65, 20, 14);
   vfxGeometries.push(shieldGeo);
   const shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
   shieldMesh.position.set(0, 0.65, 0);
@@ -314,6 +481,8 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
 
   let loadedNodes: LoadedKartNodes | null = null;
   let placeholderDisposed = false;
+  let prevBoostTier: BoostColorTier = 'none';
+  let purpleShockStartTime = -10;
 
   const disposePlaceholder = () => {
     if (placeholderDisposed) return;
@@ -345,13 +514,15 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
       exhaustLeftAnchor = nodes.exhaustL;
       exhaustRightAnchor = nodes.exhaustR;
 
-      // Attach flames & drift charge sparks directly to Exhaust_L / Exhaust_R
-      leftFlame.position.set(0, 0, 0.34);
-      rightFlame.position.set(0, 0, 0.34);
-      leftSpark.position.set(-0.24, -0.18, 0.04);
-      rightSpark.position.set(0.24, -0.18, 0.04);
-      exhaustLeftAnchor.add(leftFlame, leftSpark);
-      exhaustRightAnchor.add(rightFlame, rightSpark);
+      // Attach flames, shock rings, and rear-wheel/exhaust drift spark clusters cleanly
+      leftFlame.position.set(0, 0, 0);
+      rightFlame.position.set(0, 0, 0);
+      leftShockRing.position.set(0, 0, 0.04);
+      rightShockRing.position.set(0, 0, 0.04);
+      leftSpark.cluster.position.set(-0.44, -0.18, -0.34);
+      rightSpark.cluster.position.set(0.44, -0.18, -0.34);
+      exhaustLeftAnchor.add(leftFlame, leftShockRing, leftSpark.cluster);
+      exhaustRightAnchor.add(rightFlame, rightShockRing, rightSpark.cluster);
     },
     getExhaustWorldPositions(outLeft: THREE.Vector3, outRight: THREE.Vector3): boolean {
       exhaustLeftAnchor.updateWorldMatrix(true, false);
@@ -371,7 +542,6 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
 
       chassisPivot.rotation.set(0, pose.visualSlipYaw + state.spinoutVisualAngle, 0);
 
-      // Smoothly lean Driver_Root into turns and drifts
       const driftLean = state.isDrifting ? state.driftDir * 0.06 : 0;
       driverPivot.rotation.z = -(state.steerVisual * 0.24 + driftLean);
       if (steerWheelMesh) {
@@ -386,43 +556,82 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
         wm.rotation.x = -state.wheelSpin;
       }
 
+      // Escalating Tier 1/2/3 Drift Charge Spark Flares
       const tier = state.driftTier;
       if (state.isDrifting && tier !== 0) {
-        const sparkColor = DRIFT_COLORS[tier];
-        sparkMat.color.setHex(sparkColor);
-        const pulse = 0.88 + 0.38 * Math.sin(timeSeconds * 28);
-        leftSpark.visible = true;
-        rightSpark.visible = true;
-        leftSpark.scale.setScalar(pulse);
-        rightSpark.scale.setScalar(pulse);
-        leftSpark.rotation.y = timeSeconds * 12;
-        rightSpark.rotation.y = -timeSeconds * 12;
+        sparkOuterMat.color.setHex(DRIFT_OUTER_COLORS[tier]);
+        sparkCoreMat.color.setHex(DRIFT_CORE_COLORS[tier]);
+        const tierScale = tier === 3 ? 1.55 : tier === 2 ? 1.18 : 0.84;
+        const pulse = tierScale * (0.86 + 0.34 * Math.sin(timeSeconds * (22 + tier * 8)));
+        const spinSpeed = 10 + tier * 6;
+
+        leftSpark.cluster.visible = true;
+        rightSpark.cluster.visible = true;
+        leftSpark.cluster.scale.setScalar(pulse);
+        rightSpark.cluster.scale.setScalar(pulse);
+        leftSpark.outer.rotation.y = timeSeconds * spinSpeed;
+        rightSpark.outer.rotation.y = -timeSeconds * spinSpeed;
+        leftSpark.core.scale.setScalar(tier === 3 ? 1.25 + 0.35 * Math.sin(timeSeconds * 36) : 1.0);
+        rightSpark.core.scale.setScalar(tier === 3 ? 1.25 + 0.35 * Math.sin(timeSeconds * 36) : 1.0);
       } else {
-        leftSpark.visible = false;
-        rightSpark.visible = false;
+        leftSpark.cluster.visible = false;
+        rightSpark.cluster.visible = false;
       }
 
-      const isDashing = state.dashTimer > 0;
-      if (state.boostTimer > 0 || isDashing) {
-        const flicker = 0.85 + 0.42 * Math.sin(timeSeconds * 36);
-        boostMat.color.setHex(
-          isDashing ? 0xff453a : state.onBoostPad ? 0x00f0ff : 0xffaa00,
-        );
-        const flameScale = isDashing ? 1.55 : 1.05;
+      // Tier-matched 2-Layer Animated Shader Flames
+      const activeTier: BoostColorTier =
+        state.dashTimer > 0
+          ? 'dash'
+          : state.boostTimer > 0
+            ? state.boostColorTier !== 'none'
+              ? state.boostColorTier
+              : state.onBoostPad
+                ? 'pad'
+                : 'blue'
+            : 'none';
+
+      if (activeTier === 'purple' && prevBoostTier !== 'purple') {
+        purpleShockStartTime = timeSeconds;
+      }
+      prevBoostTier = activeTier;
+
+      if (activeTier !== 'none') {
+        const pal = BOOST_FLAME_PALETTES[activeTier];
+        flameUniforms.uTime.value = timeSeconds;
+        flameUniforms.uColorOuter.value.setHex(pal.outer);
+        flameUniforms.uColorMid.value.setHex(pal.mid);
+
+        const flicker = 0.88 + 0.24 * Math.sin(timeSeconds * 38);
         leftFlame.visible = true;
         rightFlame.visible = true;
-        leftFlame.scale.set(flameScale, flameScale, flicker * flameScale);
-        rightFlame.scale.set(flameScale, flameScale, flicker * flameScale);
+        leftFlame.scale.set(pal.radiusScale, pal.radiusScale, pal.lengthScale * flicker);
+        rightFlame.scale.set(pal.radiusScale, pal.radiusScale, pal.lengthScale * flicker);
       } else {
         leftFlame.visible = false;
         rightFlame.visible = false;
       }
 
+      // Purple Ultra-Turbo expanding exhaust shock-ring pop
+      const shockElapsed = timeSeconds - purpleShockStartTime;
+      if (shockElapsed >= 0 && shockElapsed < 0.36) {
+        const t = shockElapsed / 0.36;
+        const ringScale = 0.9 + t * 3.4;
+        shockRingMat.opacity = (1.0 - t) * 0.9;
+        leftShockRing.visible = true;
+        rightShockRing.visible = true;
+        leftShockRing.scale.setScalar(ringScale);
+        rightShockRing.scale.setScalar(ringScale);
+      } else {
+        leftShockRing.visible = false;
+        rightShockRing.visible = false;
+      }
+
       if (state.shieldTimer > 0) {
         shieldMesh.visible = true;
-        const pulse = 1.0 + 0.05 * Math.sin(timeSeconds * 12);
+        const pulse = 1.0 + 0.04 * Math.sin(timeSeconds * 12);
         shieldMesh.scale.setScalar(pulse);
-        shieldMat.opacity = 0.28 + 0.1 * Math.sin(timeSeconds * 10);
+        shieldUniforms.uTime.value = timeSeconds;
+        shieldUniforms.uOpacity.value = 0.72 + 0.2 * Math.sin(timeSeconds * 10);
       } else {
         shieldMesh.visible = false;
       }

@@ -510,15 +510,31 @@ export class RaceHud {
       this.hitFlashEl.style.opacity = '0';
     }
 
-    const isSurging =
-      !this.reducedMotion &&
-      state.phase === 'racing' &&
-      (player.kart.dashTimer > 0 || player.kart.boostTimer > 0);
-    this.speedLinesEl.style.opacity = isSurging
-      ? player.kart.dashTimer > 0
-        ? '0.75'
-        : '0.45'
-      : '0';
+    const boostTier =
+      !this.reducedMotion && state.phase === 'racing'
+        ? player.kart.dashTimer > 0
+          ? 'dash'
+          : player.kart.boostTimer > 0
+            ? player.kart.boostColorTier !== 'none'
+              ? player.kart.boostColorTier
+              : player.kart.onBoostPad
+                ? 'pad'
+                : 'blue'
+            : 'none'
+        : 'none';
+    this.speedLinesEl.dataset.boostTier = boostTier;
+    this.speedLinesEl.style.opacity =
+      boostTier === 'none'
+        ? '0'
+        : boostTier === 'dash'
+          ? '0.8'
+          : boostTier === 'purple'
+            ? '0.78'
+            : boostTier === 'orange'
+              ? '0.58'
+              : boostTier === 'pad'
+                ? '0.54'
+                : '0.4';
 
     // Update rank badge only on change
     if (player.rank !== this.lastRank) {

@@ -81,6 +81,7 @@ export function applyHitEventToKart(
   if (hit.kind === 'dash_approved') {
     kart.dashTimer = 1.6;
     kart.dashBonusSpeed = 20;
+    kart.boostColorTier = 'dash';
     kart.skillCooldown = hit.cooldownSeconds;
     const minSurgeSpeed = 38 + 20 * 0.7;
     if (kart.speed < minSurgeSpeed) {

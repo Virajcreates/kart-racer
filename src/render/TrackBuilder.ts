@@ -11,9 +11,11 @@ import {
   type TrackSample,
   type Vec3,
 } from '../sim/TrackMath.ts';
+import type { PropLoader } from './PropLoader.ts';
 
 export interface BuiltTrack {
   readonly group: THREE.Group;
+  update(timeSeconds: number): void;
   dispose(): void;
 }
 
@@ -78,21 +80,50 @@ function createRoadTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#33373f';
+  // Rich weathered asphalt base
+  ctx.fillStyle = '#2d313a';
   ctx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 3200; i++) {
+  // Subtle darker rubberized racing-line grooves
+  const leftGroove = ctx.createLinearGradient(110, 0, 220, 0);
+  leftGroove.addColorStop(0, 'rgba(15, 18, 24, 0)');
+  leftGroove.addColorStop(0.5, 'rgba(15, 18, 24, 0.28)');
+  leftGroove.addColorStop(1, 'rgba(15, 18, 24, 0)');
+  ctx.fillStyle = leftGroove;
+  ctx.fillRect(110, 0, 110, 512);
+
+  const rightGroove = ctx.createLinearGradient(292, 0, 402, 0);
+  rightGroove.addColorStop(0, 'rgba(15, 18, 24, 0)');
+  rightGroove.addColorStop(0.5, 'rgba(15, 18, 24, 0.28)');
+  rightGroove.addColorStop(1, 'rgba(15, 18, 24, 0)');
+  ctx.fillStyle = rightGroove;
+  ctx.fillRect(292, 0, 110, 512);
+
+  // Multi-scale asphalt aggregate grain
+  for (let i = 0; i < 4800; i++) {
     const x = (i * 97 + 13) % 512;
     const y = (i * 193 + 29) % 512;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.08)';
-    ctx.fillRect(x, y, 2, 2);
+    const sz = i % 5 === 0 ? 3 : 2;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.09)';
+    ctx.fillRect(x, y, sz, sz);
   }
 
-  ctx.fillStyle = '#e8edf2';
-  ctx.fillRect(12, 0, 10, 512);
-  ctx.fillRect(490, 0, 10, 512);
+  // Faint longitudinal tire scrub streaks
+  ctx.fillStyle = 'rgba(10, 12, 16, 0.14)';
+  for (let x of [154, 178, 334, 358]) {
+    ctx.fillRect(x, 0, 3, 512);
+  }
 
-  ctx.fillStyle = 'rgba(255, 224, 102, 0.85)';
+  // Crisp shoulder edge markings (outer white + inner warm amber accent)
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(10, 0, 12, 512);
+  ctx.fillRect(490, 0, 12, 512);
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.fillRect(26, 0, 4, 512);
+  ctx.fillRect(482, 0, 4, 512);
+
+  // Dashed golden centerline
+  ctx.fillStyle = 'rgba(255, 224, 102, 0.88)';
   ctx.fillRect(251, 32, 10, 192);
   ctx.fillRect(251, 288, 10, 192);
 
@@ -110,23 +141,46 @@ function createSpaceDeckTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Dark obsidian carbon-grid deck
-  ctx.fillStyle = '#121826';
+  // Deep obsidian carbon hull deck
+  ctx.fillStyle = '#0c1220';
   ctx.fillRect(0, 0, 512, 512);
 
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+  // Sharp glowing hexagonal lattice
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
   ctx.lineWidth = 2;
-  for (let x = 32; x < 512; x += 64) {
+  const hexR = 32;
+  const hexH = hexR * Math.sqrt(3);
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 14; col++) {
+      const cx = col * hexR * 1.5;
+      const cy = row * hexH + (col % 2 !== 0 ? hexH * 0.5 : 0);
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const ang = (k * Math.PI) / 3;
+        const px = cx + hexR * Math.cos(ang);
+        const py = cy + hexR * Math.sin(ang);
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  // Circuit-board longitudinal traces & glowing junction nodes
+  ctx.strokeStyle = 'rgba(0, 245, 255, 0.28)';
+  ctx.lineWidth = 2;
+  for (const x of [96, 160, 352, 416]) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, 512);
     ctx.stroke();
-  }
-  for (let y = 0; y < 512; y += 64) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(512, y);
-    ctx.stroke();
+    ctx.fillStyle = 'rgba(165, 243, 252, 0.55)';
+    for (let y = 64; y < 512; y += 128) {
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Glowing cyan/magenta side trims
@@ -136,7 +190,7 @@ function createSpaceDeckTexture(): THREE.CanvasTexture {
   ctx.fillRect(490, 0, 12, 512);
 
   // Dashed cyber centerline
-  ctx.fillStyle = 'rgba(0, 245, 255, 0.72)';
+  ctx.fillStyle = 'rgba(0, 245, 255, 0.78)';
   ctx.fillRect(252, 24, 8, 176);
   ctx.fillRect(252, 280, 8, 176);
 
@@ -171,72 +225,314 @@ function createCheckerTexture(cols: number, rows: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createBoostPadTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+function createBoostPadShaderMaterial(isOrbital: boolean): THREE.ShaderMaterial {
+  const baseBg = isOrbital
+    ? new THREE.Color(0.03, 0.1, 0.2)
+    : new THREE.Color(0x111c16);
+  const chevStart = isOrbital
+    ? new THREE.Color(1.0, 0.84, 0.15)
+    : new THREE.Color(0x22c55e);
+  const chevCore = isOrbital
+    ? new THREE.Color(0.0, 0.95, 1.0)
+    : new THREE.Color(0x86efac);
+  const borderCol = isOrbital
+    ? new THREE.Color(0.0, 0.95, 1.0)
+    : new THREE.Color(0x22c55e);
 
-  ctx.fillStyle = '#071b2e';
-  ctx.fillRect(0, 0, 256, 512);
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uBaseBg: { value: baseBg },
+      uChevStart: { value: chevStart },
+      uChevCore: { value: chevCore },
+      uBorderCol: { value: borderCol },
+      uChevGain: { value: isOrbital ? 1.22 : 0.96 },
+      uBorderGain: { value: isOrbital ? 1.1 : 0.55 },
+      uBorderMix: { value: isOrbital ? 0.9 : 0.65 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uBaseBg;
+      uniform vec3 uChevStart;
+      uniform vec3 uChevCore;
+      uniform vec3 uBorderCol;
+      uniform float uChevGain;
+      uniform float uBorderGain;
+      uniform float uBorderMix;
+      varying vec2 vUv;
+      void main() {
+        float edgeX = smoothstep(0.42, 0.48, abs(vUv.x - 0.5));
+        float edgeY = smoothstep(0.44, 0.49, abs(vUv.y - 0.5));
+        float border = max(edgeX, edgeY);
 
-  ctx.strokeStyle = '#00f0ff';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(10, 10, 236, 492);
+        // Scrolling forward chevrons pointing & sweeping toward +vUv.y (forward +t)
+        float dx = abs(vUv.x - 0.5) * 2.0;
+        float chevCoord = vUv.y * 2.6 - uTime * 2.4 + dx * 0.95;
+        float chevBand = fract(chevCoord);
+        float chev = smoothstep(0.18, 0.28, chevBand) * (1.0 - smoothstep(0.62, 0.74, chevBand));
+        chev *= smoothstep(0.94, 0.74, dx);
 
-  const colors = ['#ffae00', '#ffe600', '#00f5ff'];
-  for (let i = 0; i < 3; i++) {
-    const baseY = 120 + i * 135;
-    ctx.fillStyle = colors[i];
-    ctx.beginPath();
-    ctx.moveTo(128, baseY - 58);
-    ctx.lineTo(216, baseY + 18);
-    ctx.lineTo(216, baseY + 62);
-    ctx.lineTo(128, baseY - 12);
-    ctx.lineTo(40, baseY + 62);
-    ctx.lineTo(40, baseY + 18);
-    ctx.closePath();
-    ctx.fill();
-  }
+        float pulse = 0.82 + 0.18 * sin(uTime * 8.0 + vUv.y * 6.2831);
+        vec3 chevCol = mix(uChevStart, uChevCore, smoothstep(0.22, 0.68, chevBand));
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+        vec3 col = uBaseBg;
+        col = mix(col, chevCol * (uChevGain * pulse), chev);
+        col = mix(col, uBorderCol * uBorderGain, border * uBorderMix);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
 }
 
-function createEnergyPadTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+function createEnergyPadShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
 
-  ctx.fillStyle = '#1b0933';
-  ctx.fillRect(0, 0, 256, 512);
+        float edgeX = smoothstep(0.84, 0.96, abs(p.x));
+        float edgeY = smoothstep(0.88, 0.98, abs(p.y));
+        float border = max(edgeX, edgeY);
 
-  ctx.strokeStyle = '#34d399';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(10, 10, 236, 492);
+        // Violet-dominant rotating concentric energy rings (distinct from green boost pads)
+        float ringPhase = fract(r * 2.8 - uTime * 1.15);
+        float ring = smoothstep(0.18, 0.34, ringPhase) * (1.0 - smoothstep(0.55, 0.75, ringPhase));
+        float sweep = 0.5 + 0.5 * sin(ang * 4.0 + uTime * 3.8 + r * 4.0);
+        float core = smoothstep(0.32, 0.08, r);
 
-  ctx.fillStyle = '#a855f7';
-  ctx.beginPath();
-  ctx.moveTo(148, 66);
-  ctx.lineTo(66, 266);
-  ctx.lineTo(126, 266);
-  ctx.lineTo(106, 446);
-  ctx.lineTo(192, 236);
-  ctx.lineTo(132, 236);
-  ctx.closePath();
-  ctx.fill();
+        vec3 baseBg = vec3(0.09, 0.03, 0.20);
+        vec3 violetCol = vec3(0.68, 0.34, 0.98);
+        vec3 magentaCore = vec3(0.88, 0.52, 1.0);
+        vec3 emeraldAccent = vec3(0.20, 0.90, 0.65);
 
-  ctx.strokeStyle = '#34d399';
-  ctx.lineWidth = 6;
-  ctx.stroke();
+        vec3 energyCol = mix(violetCol, emeraldAccent, sweep * 0.28);
+        vec3 col = baseBg;
+        col = mix(col, energyCol * 1.15, ring * smoothstep(0.95, 0.7, r));
+        col += magentaCore * core * (0.65 + 0.25 * sin(uTime * 6.0));
+        col = mix(col, violetCol * 1.1, border * 0.9);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+function createGasGiantShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.6, 0.5, 0.6).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalPos = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float lat = vLocalPos.y;
+        float lon = atan(vLocalPos.z, vLocalPos.x);
+
+        float swirl = sin(lon * 4.0 + lat * 9.0 + uTime * 0.14) * 0.08
+                    + cos(lon * 7.0 - lat * 14.0 - uTime * 0.09) * 0.04;
+        float band = lat * 10.0 + swirl * 6.0;
+        float b1 = 0.5 + 0.5 * sin(band);
+        float b2 = 0.5 + 0.5 * cos(band * 2.1 + 1.2);
+
+        vec3 deepIndigo = vec3(0.16, 0.14, 0.45);
+        vec3 royalViolet = vec3(0.45, 0.28, 0.82);
+        vec3 warmAmber = vec3(0.92, 0.55, 0.25);
+        vec3 cloudCream = vec3(0.88, 0.84, 0.98);
+
+        vec3 albedo = mix(deepIndigo, royalViolet, b1);
+        albedo = mix(albedo, warmAmber, smoothstep(0.65, 0.95, b2) * 0.6);
+        albedo = mix(albedo, cloudCream, smoothstep(0.82, 0.99, b1 * b2) * 0.45);
+
+        float ndotl = dot(N, normalize(uSunDir));
+        float lit = smoothstep(-0.18, 0.45, ndotl);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+
+        vec3 col = albedo * (0.14 + 0.92 * lit) + vec3(0.28, 0.78, 1.0) * fresnel * (0.35 + 0.55 * lit);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+function createGasRingShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec3 vLocalPos;
+      void main() {
+        float r = length(vLocalPos.xz);
+        float t = clamp((r - 46.0) / 24.0, 0.0, 1.0);
+        float gap = smoothstep(0.42, 0.46, abs(t - 0.56));
+        float ripples = 0.55 + 0.45 * sin(t * 42.0 + sin(uTime * 0.3) * 0.5);
+        float edgeFade = smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.86, 1.0, t));
+
+        vec3 cCyan = vec3(0.40, 0.91, 0.98);
+        vec3 cGold = vec3(0.98, 0.88, 0.55);
+        vec3 cViolet = vec3(0.72, 0.48, 0.98);
+        vec3 col = mix(cCyan, cGold, smoothstep(0.2, 0.65, t));
+        col = mix(col, cViolet, smoothstep(0.65, 0.95, t));
+
+        float alpha = edgeFade * gap * (0.28 + 0.42 * ripples);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+function createIceMoonShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.6, 0.5, 0.6).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vLocalDir;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalDir = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vLocalDir;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+
+      float crater(vec3 p, vec3 center, float rad) {
+        float d = length(p - center) / rad;
+        float bowl = smoothstep(1.0, 0.2, d) * 0.45;
+        float rim = smoothstep(0.22, 0.0, abs(d - 0.88)) * 0.55;
+        return rim - bowl;
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+
+        float c = 0.0;
+        c += crater(vLocalDir, normalize(vec3(0.5, 0.4, 0.6)), 0.36);
+        c += crater(vLocalDir, normalize(vec3(-0.6, 0.2, 0.5)), 0.28);
+        c += crater(vLocalDir, normalize(vec3(0.2, -0.6, 0.4)), 0.32);
+        c += crater(vLocalDir, normalize(vec3(-0.3, 0.6, -0.5)), 0.40);
+        c += crater(vLocalDir, normalize(vec3(0.7, -0.2, -0.4)), 0.24);
+
+        float frost = smoothstep(0.58, 0.92, abs(vLocalDir.y));
+        vec3 iceBase = vec3(0.08, 0.58, 0.74);
+        vec3 iceBright = vec3(0.68, 0.95, 1.0);
+        vec3 craterDark = vec3(0.04, 0.24, 0.38);
+
+        vec3 albedo = mix(iceBase, iceBright, clamp(frost * 0.7 + max(c, 0.0) * 0.9, 0.0, 1.0));
+        albedo = mix(albedo, craterDark, clamp(-c, 0.0, 1.0));
+
+        float ndotl = dot(N, normalize(uSunDir));
+        float lit = smoothstep(-0.15, 0.4, ndotl);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+
+        vec3 col = albedo * (0.12 + 0.96 * lit) + vec3(0.35, 0.95, 1.0) * fresnel * (0.28 + 0.52 * lit);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+function createDwarfPlanetShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.6, 0.5, 0.6).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vLocalDir;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalDir = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vLocalDir;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+
+        float vein = sin(vLocalDir.x * 11.0 + vLocalDir.y * 8.0) * cos(vLocalDir.z * 10.0);
+        float lava = smoothstep(0.68, 0.92, vein);
+        vec3 rockCol = vec3(0.42, 0.18, 0.09);
+        vec3 rustCol = vec3(0.95, 0.45, 0.12);
+        vec3 lavaCol = vec3(1.0, 0.72, 0.20);
+
+        float ndotl = dot(N, normalize(uSunDir));
+        float lit = smoothstep(-0.15, 0.45, ndotl);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+
+        vec3 albedo = mix(rockCol, rustCol, 0.5 + 0.5 * vLocalDir.y);
+        vec3 col = albedo * (0.14 + 0.9 * lit) + lavaCol * lava * 0.75 + vec3(1.0, 0.5, 0.15) * fresnel * 0.35;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
 }
 
 function buildSplitRoadRibbonGeometry(
@@ -245,7 +541,6 @@ function buildSplitRoadRibbonGeometry(
   centerGapHalfW: number,
 ): THREE.BufferGeometry {
   const ringCount = samples.length;
-  // Two opaque lane strips per ring: [-halfW .. -gap] and [+gap .. +halfW]
   const positions = new Float32Array((ringCount + 1) * 4 * 3);
   const normals = new Float32Array((ringCount + 1) * 4 * 3);
   const uvs = new Float32Array((ringCount + 1) * 4 * 2);
@@ -293,9 +588,9 @@ function buildSplitRoadRibbonGeometry(
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -350,9 +645,9 @@ function buildCenterGlassStripGeometry(
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -435,9 +730,9 @@ function buildRoadRibbonGeometry(
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -608,7 +903,6 @@ function buildOrbitalDeckStructures(samples: readonly TrackSample[]): {
     const hw0 = s0.roadWidth * 0.5;
     const hw1 = s1.roadWidth * 0.5;
 
-    // 1.5m glowing neon curb strips on both edges
     const lIn0 = addVec3(subOffset(s0.position, s0.right, hw0), scaleVec3(s0.up, 0.04));
     const lOut0 = addVec3(subOffset(s0.position, s0.right, hw0 + TUBE_CURB_WIDTH), scaleVec3(s0.up, 0.05));
     const lIn1 = addVec3(subOffset(s1.position, s1.right, hw1), scaleVec3(s1.up, 0.04));
@@ -621,7 +915,6 @@ function buildOrbitalDeckStructures(samples: readonly TrackSample[]): {
     const rOut1 = addVec3(s1.position, addVec3(scaleVec3(s1.right, hw1 + TUBE_CURB_WIDTH), scaleVec3(s1.up, 0.05)));
     pushQuad(curbPositions, curbColors, rIn0, rOut0, rIn1, rOut1, cr, cg, cb);
 
-    // Plasma side-rail walls at +/- (halfWidth + 1.5m)
     const lRailTop0 = addVec3(lOut0, scaleVec3(s0.up, 0.62));
     const lRailTop1 = addVec3(lOut1, scaleVec3(s1.up, 0.62));
     pushQuad(railPositions, railColors, lRailTop0, lOut0, lRailTop1, lOut1, 0.06, 0.85, 0.98);
@@ -630,7 +923,6 @@ function buildOrbitalDeckStructures(samples: readonly TrackSample[]): {
     const rRailTop1 = addVec3(rOut1, scaleVec3(s1.up, 0.62));
     pushQuad(railPositions, railColors, rOut0, rRailTop0, rOut1, rRailTop1, 0.85, 0.25, 0.96);
 
-    // Twin side structural under-hull beams leaving the center glass strip open to space below
     const lBeamOuter0 = addVec3(lOut0, scaleVec3(s0.up, -0.15));
     const lBeamOuter1 = addVec3(lOut1, scaleVec3(s1.up, -0.15));
     const lBeamBot0 = addVec3(subOffset(s0.position, s0.right, hw0 * 0.58), scaleVec3(s0.up, -1.35));
@@ -763,42 +1055,43 @@ function createFresnelGlassMaterial(): THREE.ShaderMaterial {
   });
 }
 
-function buildSplinePadMesh(
+function buildMergedPadsGeometry(
   track: TrackData,
-  pad: Pick<BoostPadZone, 'id' | 'tStart' | 'tEnd' | 'lateralOffset' | 'width'>,
-  material: THREE.Material,
-  namePrefix: string,
-): THREE.Mesh {
+  pads: ReadonlyArray<Pick<BoostPadZone, 'tStart' | 'tEnd' | 'lateralOffset' | 'width'>>,
+): THREE.BufferGeometry {
   const segs = 6;
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  const halfW = pad.width * 0.5;
-  const spanT = pad.tEnd >= pad.tStart ? pad.tEnd - pad.tStart : 1 - pad.tStart + pad.tEnd;
+  for (const pad of pads) {
+    const baseVertex = positions.length / 3;
+    const halfW = pad.width * 0.5;
+    const spanT = pad.tEnd >= pad.tStart ? pad.tEnd - pad.tStart : 1 - pad.tStart + pad.tEnd;
 
-  for (let i = 0; i <= segs; i++) {
-    const frac = i / segs;
-    const t = (pad.tStart + spanT * frac) % 1;
-    const s = getTrackPointAtT(track, t);
-    const center = addVec3(
-      addVec3(s.position, scaleVec3(s.right, pad.lateralOffset)),
-      scaleVec3(s.up, 0.04),
-    );
-    const left = subOffset(center, s.right, halfW);
-    const right = addVec3(center, scaleVec3(s.right, halfW));
+    for (let i = 0; i <= segs; i++) {
+      const frac = i / segs;
+      const t = (pad.tStart + spanT * frac) % 1;
+      const s = getTrackPointAtT(track, t);
+      const center = addVec3(
+        addVec3(s.position, scaleVec3(s.right, pad.lateralOffset)),
+        scaleVec3(s.up, 0.042),
+      );
+      const left = subOffset(center, s.right, halfW);
+      const right = addVec3(center, scaleVec3(s.right, halfW));
 
-    positions.push(left.x, left.y, left.z, right.x, right.y, right.z);
-    normals.push(s.up.x, s.up.y, s.up.z, s.up.x, s.up.y, s.up.z);
-    uvs.push(0, frac, 1, frac);
+      positions.push(left.x, left.y, left.z, right.x, right.y, right.z);
+      normals.push(s.up.x, s.up.y, s.up.z, s.up.x, s.up.y, s.up.z);
+      uvs.push(0, frac, 1, frac);
 
-    if (i < segs) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      indices.push(a, b, c, b, d, c);
+      if (i < segs) {
+        const a = baseVertex + i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
     }
   }
 
@@ -807,20 +1100,55 @@ function buildSplinePadMesh(
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.name = `${namePrefix}-${pad.id}`;
-  mesh.receiveShadow = true;
-  return mesh;
+  return geo;
 }
 
-export function buildTrackScene(track: TrackData): BuiltTrack {
+function buildInstancedPropGroup(
+  propLoader: PropLoader,
+  propId: 'pine_tree' | 'asteroid_rock' | 'orbital_beacon',
+  transforms: readonly THREE.Matrix4[],
+  options: { castShadow: boolean; receiveShadow: boolean; namePrefix: string },
+): { group: THREE.Group; instances: THREE.InstancedMesh[] } | null {
+  const parts = propLoader.extractMeshParts(propId);
+  if (parts.length === 0 || transforms.length === 0) return null;
+
+  const container = new THREE.Group();
+  container.name = options.namePrefix;
+  const instances: THREE.InstancedMesh[] = [];
+  const combined = new THREE.Matrix4();
+
+  for (let pIdx = 0; pIdx < parts.length; pIdx++) {
+    const part = parts[pIdx];
+    const inst = new THREE.InstancedMesh(part.geometry, part.material, transforms.length);
+    inst.name = `${options.namePrefix}-part-${pIdx}`;
+    inst.castShadow = options.castShadow;
+    inst.receiveShadow = options.receiveShadow;
+
+    for (let i = 0; i < transforms.length; i++) {
+      combined.multiplyMatrices(transforms[i], part.localMatrix);
+      inst.setMatrixAt(i, combined);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    container.add(inst);
+    instances.push(inst);
+  }
+
+  return { group: container, instances };
+}
+
+export function buildTrackScene(
+  track: TrackData,
+  propLoader: PropLoader | null = null,
+): BuiltTrack {
   const group = new THREE.Group();
   group.name = `track-root-${track.id}`;
 
+  let disposed = false;
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
+  const instancedMeshes: THREE.InstancedMesh[] = [];
+  const animatedShaderMats: THREE.ShaderMaterial[] = [];
 
   const renderSamples: TrackSample[] = [];
   for (let i = 0; i < RIBBON_SEGMENTS; i++) {
@@ -829,7 +1157,7 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
 
   const isOrbital = track.id === 'orbital_tube';
 
-  // 1. Road ribbon (split with semi-transparent center sky-window on Orbital Tube)
+  // 1. Road ribbon
   const roadTex = isOrbital ? createSpaceDeckTexture() : createRoadTexture();
   textures.push(roadTex);
   const roadGeo = isOrbital
@@ -838,8 +1166,8 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
   geometries.push(roadGeo);
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadTex,
-    roughness: isOrbital ? 0.5 : 0.85,
-    metalness: isOrbital ? 0.3 : 0.05,
+    roughness: isOrbital ? 0.45 : 0.85,
+    metalness: isOrbital ? 0.32 : 0.06,
   });
   materials.push(roadMat);
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -892,80 +1220,127 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
   startLineMesh.receiveShadow = true;
   group.add(startLineMesh);
 
-  const gantryGroup = new THREE.Group();
-  gantryGroup.name = 'start-gantry';
-  gantryGroup.position.copy(toThreeVec(startSample.position));
-  gantryGroup.quaternion.setFromRotationMatrix(startBasis);
+  const buildFallbackGantry = () => {
+    const gantryGroup = new THREE.Group();
+    gantryGroup.name = 'start-gantry';
+    gantryGroup.position.copy(toThreeVec(startSample.position));
+    gantryGroup.quaternion.setFromRotationMatrix(startBasis);
 
-  const pillarGeo = new THREE.BoxGeometry(0.7, 6.2, 0.7);
-  const bannerGeo = new THREE.BoxGeometry(startSample.roadWidth + 2.4, 1.4, 0.6);
-  geometries.push(pillarGeo, bannerGeo);
+    const pillarGeo = new THREE.BoxGeometry(0.7, 6.2, 0.7);
+    const bannerGeo = new THREE.BoxGeometry(startSample.roadWidth + 2.4, 1.4, 0.6);
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: isOrbital ? 0x06b6d4 : 0xd93838,
+      emissive: isOrbital ? 0x064e63 : 0x000000,
+      roughness: 0.45,
+    });
+    const bannerMat = new THREE.MeshStandardMaterial({
+      map: checkerTex,
+      emissive: isOrbital ? 0x164e63 : 0x000000,
+      roughness: 0.45,
+    });
 
-  const pillarMat = new THREE.MeshStandardMaterial({
-    color: isOrbital ? 0x06b6d4 : 0xd93838,
-    emissive: isOrbital ? 0x064e63 : 0x000000,
-    roughness: 0.45,
-  });
-  const bannerMat = new THREE.MeshStandardMaterial({
-    map: checkerTex,
-    emissive: isOrbital ? 0x164e63 : 0x000000,
-    roughness: 0.45,
-  });
-  materials.push(pillarMat, bannerMat);
+    const halfSpan = startSample.roadWidth * 0.5 + 0.9;
+    const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
+    leftPillar.position.set(-halfSpan, 3.1, 0);
+    leftPillar.castShadow = true;
+    leftPillar.receiveShadow = true;
 
-  const halfSpan = startSample.roadWidth * 0.5 + 0.9;
-  const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
-  leftPillar.position.set(-halfSpan, 3.1, 0);
-  leftPillar.castShadow = true;
-  leftPillar.receiveShadow = true;
+    const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
+    rightPillar.position.set(halfSpan, 3.1, 0);
+    rightPillar.castShadow = true;
+    rightPillar.receiveShadow = true;
 
-  const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
-  rightPillar.position.set(halfSpan, 3.1, 0);
-  rightPillar.castShadow = true;
-  rightPillar.receiveShadow = true;
+    const topBanner = new THREE.Mesh(bannerGeo, bannerMat);
+    topBanner.position.set(0, 6.2, 0);
+    topBanner.castShadow = true;
 
-  const topBanner = new THREE.Mesh(bannerGeo, bannerMat);
-  topBanner.position.set(0, 6.2, 0);
-  topBanner.castShadow = true;
+    gantryGroup.add(leftPillar, rightPillar, topBanner);
+    return {
+      gantryGroup,
+      dispose() {
+        pillarGeo.dispose();
+        bannerGeo.dispose();
+        pillarMat.dispose();
+        bannerMat.dispose();
+      },
+    };
+  };
 
-  gantryGroup.add(leftPillar, rightPillar, topBanner);
-  group.add(gantryGroup);
+  if (isOrbital) {
+    const fallback = buildFallbackGantry();
+    group.add(fallback.gantryGroup);
+    // Track fallback resources via materials/geometries arrays for cleanup
+    geometries.push(
+      (fallback.gantryGroup.children[0] as THREE.Mesh).geometry,
+      (fallback.gantryGroup.children[2] as THREE.Mesh).geometry,
+    );
+    materials.push(
+      (fallback.gantryGroup.children[0] as THREE.Mesh).material as THREE.Material,
+      (fallback.gantryGroup.children[2] as THREE.Mesh).material as THREE.Material,
+    );
+  } else {
+    const mountGantryGlb = (model: THREE.Group) => {
+      model.name = 'start-gantry-sunset';
+      model.position.copy(toThreeVec(startSample.position));
+      model.quaternion.setFromRotationMatrix(startBasis);
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
+      group.add(model);
+    };
 
-  // 3. Boost Pads + Energy Charge Pads
-  const boostTex = createBoostPadTexture();
-  textures.push(boostTex);
-  const boostMat = new THREE.MeshStandardMaterial({
-    map: boostTex,
-    emissiveMap: boostTex,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 1.2,
-    roughness: 0.35,
-    metalness: 0.1,
-  });
-  materials.push(boostMat);
-
-  for (const pad of track.boostPads) {
-    const padMesh = buildSplinePadMesh(track, pad, boostMat, 'boost-pad');
-    geometries.push(padMesh.geometry);
-    group.add(padMesh);
+    const cachedGantry = propLoader?.cloneProp('start_gantry_sunset') ?? null;
+    if (cachedGantry) {
+      mountGantryGlb(cachedGantry);
+    } else {
+      const fb = buildFallbackGantry();
+      group.add(fb.gantryGroup);
+      if (propLoader) {
+        void propLoader.loadOne('start_gantry_sunset').then((loaded) => {
+          if (disposed || !loaded) return;
+          const clone = propLoader.cloneProp('start_gantry_sunset');
+          if (!clone) return;
+          group.remove(fb.gantryGroup);
+          fb.dispose();
+          mountGantryGlb(clone);
+        });
+      } else {
+        geometries.push(
+          (fb.gantryGroup.children[0] as THREE.Mesh).geometry,
+          (fb.gantryGroup.children[2] as THREE.Mesh).geometry,
+        );
+        materials.push(
+          (fb.gantryGroup.children[0] as THREE.Mesh).material as THREE.Material,
+          (fb.gantryGroup.children[2] as THREE.Mesh).material as THREE.Material,
+        );
+      }
+    }
   }
 
-  const energyTex = createEnergyPadTexture();
-  textures.push(energyTex);
-  const energyMat = new THREE.MeshStandardMaterial({
-    map: energyTex,
-    emissiveMap: energyTex,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 1.05,
-    roughness: 0.35,
-    metalness: 0.1,
-  });
-  materials.push(energyMat);
+  // 3. Merged Boost Pads + Energy Charge Pads (animated ShaderMaterials, 2 draw calls total!)
+  if (track.boostPads.length > 0) {
+    const boostGeo = buildMergedPadsGeometry(track, track.boostPads);
+    const boostMat = createBoostPadShaderMaterial(isOrbital);
+    geometries.push(boostGeo);
+    materials.push(boostMat);
+    animatedShaderMats.push(boostMat);
+    const boostMesh = new THREE.Mesh(boostGeo, boostMat);
+    boostMesh.name = 'boost-pads-merged';
+    group.add(boostMesh);
+  }
 
-  for (const epad of track.energyPads) {
-    const epadMesh = buildSplinePadMesh(track, epad, energyMat, 'energy-pad');
-    geometries.push(epadMesh.geometry);
-    group.add(epadMesh);
+  if (track.energyPads.length > 0) {
+    const energyGeo = buildMergedPadsGeometry(track, track.energyPads);
+    const energyMat = createEnergyPadShaderMaterial();
+    geometries.push(energyGeo);
+    materials.push(energyMat);
+    animatedShaderMats.push(energyMat);
+    const energyMesh = new THREE.Mesh(energyGeo, energyMat);
+    energyMesh.name = 'energy-pads-merged';
+    group.add(energyMesh);
   }
 
   // 4. Track-specific geometry & exterior environment
@@ -1032,9 +1407,10 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
     skirtMesh.receiveShadow = true;
     group.add(skirtMesh);
 
-    // Instanced pine trees
-    const treeCandidates: Array<{ x: number; z: number; scale: number; rotY: number }> = [];
+    // Instanced pine trees (clearance-checked via TrackMath)
+    const treeTransforms: THREE.Matrix4[] = [];
     const sampleCount = 72;
+    const treeDummy = new THREE.Object3D();
     for (let i = 0; i < sampleCount; i++) {
       const t = i / sampleCount;
       const s = getTrackPointAtT(track, t);
@@ -1045,47 +1421,85 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
         const q = queryClosestTrackPoint(track, { x: candX, y: 0, z: candZ });
         const nearGrandstand = candX < -10 && candX > -34 && candZ > -20 && candZ < 24;
         if (q.distanceFromCenter >= q.roadWidth * 0.5 + 5.2 && !nearGrandstand) {
-          treeCandidates.push({
-            x: candX,
-            z: candZ,
-            scale: 0.85 + ((i * 13) % 7) * 0.1,
-            rotY: (i * 1.37) % (Math.PI * 2),
-          });
+          treeDummy.position.set(candX, 0, candZ);
+          treeDummy.rotation.set(0, (i * 1.37) % (Math.PI * 2), 0);
+          treeDummy.scale.setScalar(0.85 + ((i * 13) % 7) * 0.1);
+          treeDummy.updateMatrix();
+          treeTransforms.push(treeDummy.matrix.clone());
         }
       }
     }
 
-    if (treeCandidates.length > 0) {
-      const trunkGeo = new THREE.CylinderGeometry(0.32, 0.45, 2.2, 6);
-      trunkGeo.translate(0, 1.1, 0);
-      const canopyGeo = new THREE.ConeGeometry(2.1, 5.4, 7);
-      canopyGeo.translate(0, 4.4, 0);
-      geometries.push(trunkGeo, canopyGeo);
+    if (treeTransforms.length > 0) {
+      const mountFallbackTrees = () => {
+        const trunkGeo = new THREE.CylinderGeometry(0.32, 0.45, 2.2, 6);
+        trunkGeo.translate(0, 1.1, 0);
+        const canopyGeo = new THREE.ConeGeometry(2.1, 5.4, 7);
+        canopyGeo.translate(0, 4.4, 0);
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.9 });
+        const canopyMat = new THREE.MeshStandardMaterial({ color: 0x266b32, roughness: 0.82 });
 
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.9 });
-      const canopyMat = new THREE.MeshStandardMaterial({ color: 0x266b32, roughness: 0.82 });
-      materials.push(trunkMat, canopyMat);
+        const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeTransforms.length);
+        const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, treeTransforms.length);
+        trunkInst.name = 'scenery-tree-trunks';
+        canopyInst.name = 'scenery-tree-canopies';
+        canopyInst.castShadow = true;
+        canopyInst.receiveShadow = true;
 
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCandidates.length);
-      const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCandidates.length);
-      trunkInst.name = 'scenery-tree-trunks';
-      canopyInst.name = 'scenery-tree-canopies';
-      canopyInst.castShadow = true;
-      canopyInst.receiveShadow = true;
+        for (let i = 0; i < treeTransforms.length; i++) {
+          trunkInst.setMatrixAt(i, treeTransforms[i]);
+          canopyInst.setMatrixAt(i, treeTransforms[i]);
+        }
+        trunkInst.instanceMatrix.needsUpdate = true;
+        canopyInst.instanceMatrix.needsUpdate = true;
 
-      const dummy = new THREE.Object3D();
-      for (let i = 0; i < treeCandidates.length; i++) {
-        const c = treeCandidates[i];
-        dummy.position.set(c.x, 0, c.z);
-        dummy.rotation.set(0, c.rotY, 0);
-        dummy.scale.setScalar(c.scale);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(i, dummy.matrix);
-        canopyInst.setMatrixAt(i, dummy.matrix);
+        const treeGroup = new THREE.Group();
+        treeGroup.add(trunkInst, canopyInst);
+        return {
+          treeGroup,
+          dispose() {
+            trunkInst.dispose();
+            canopyInst.dispose();
+            trunkGeo.dispose();
+            canopyGeo.dispose();
+            trunkMat.dispose();
+            canopyMat.dispose();
+          },
+        };
+      };
+
+      const builtTrees = propLoader
+        ? buildInstancedPropGroup(propLoader, 'pine_tree', treeTransforms, {
+            castShadow: true,
+            receiveShadow: true,
+            namePrefix: 'scenery-pine-trees',
+          })
+        : null;
+
+      if (builtTrees) {
+        group.add(builtTrees.group);
+        instancedMeshes.push(...builtTrees.instances);
+      } else {
+        const fbTrees = mountFallbackTrees();
+        group.add(fbTrees.treeGroup);
+        if (propLoader) {
+          void propLoader.loadOne('pine_tree').then((loaded) => {
+            if (disposed || !loaded) return;
+            const inst = buildInstancedPropGroup(propLoader, 'pine_tree', treeTransforms, {
+              castShadow: true,
+              receiveShadow: true,
+              namePrefix: 'scenery-pine-trees',
+            });
+            if (!inst) return;
+            group.remove(fbTrees.treeGroup);
+            fbTrees.dispose();
+            group.add(inst.group);
+            instancedMeshes.push(...inst.instances);
+          });
+        } else {
+          instancedMeshes.push(...(fbTrees.treeGroup.children as THREE.InstancedMesh[]));
+        }
       }
-      trunkInst.instanceMatrix.needsUpdate = true;
-      canopyInst.instanceMatrix.needsUpdate = true;
-      group.add(trunkInst, canopyInst);
     }
 
     // Trackside bollards
@@ -1108,6 +1522,7 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
     const capInst = new THREE.InstancedMesh(capGeo, capMat, bollardCount);
     postInst.name = 'scenery-bollard-posts';
     capInst.name = 'scenery-bollard-caps';
+    instancedMeshes.push(postInst, capInst);
     const bDummy = new THREE.Object3D();
     for (let i = 0; i < bollardCount; i++) {
       const t = i / bollardCount;
@@ -1129,35 +1544,64 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
     capInst.instanceMatrix.needsUpdate = true;
     group.add(postInst, capInst);
 
-    // Spectator grandstand
-    const standGroup = new THREE.Group();
-    standGroup.name = 'spectator-grandstand';
-    standGroup.position.set(-22, 0, 2);
+    // Spectator grandstand (Blender GLB with procedural fallback)
+    const mountGrandstandGlb = (model: THREE.Group) => {
+      model.name = 'spectator-grandstand';
+      model.position.set(-22, 0, 2);
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
+      group.add(model);
+    };
 
-    const standBaseGeo = new THREE.BoxGeometry(7.5, 4.2, 28);
-    const standRoofGeo = new THREE.BoxGeometry(8.8, 0.5, 29);
-    const standTrimGeo = new THREE.BoxGeometry(0.4, 0.8, 28.2);
-    geometries.push(standBaseGeo, standRoofGeo, standTrimGeo);
+    const cachedStand = propLoader?.cloneProp('grandstand') ?? null;
+    if (cachedStand) {
+      mountGrandstandGlb(cachedStand);
+    } else {
+      const standGroup = new THREE.Group();
+      standGroup.name = 'spectator-grandstand';
+      standGroup.position.set(-22, 0, 2);
+      const standBaseGeo = new THREE.BoxGeometry(7.5, 4.2, 28);
+      const standRoofGeo = new THREE.BoxGeometry(8.8, 0.5, 29);
+      const standTrimGeo = new THREE.BoxGeometry(0.4, 0.8, 28.2);
+      const standBaseMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
+      const standRoofMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+      const standTrimMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
 
-    const standBaseMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
-    const standRoofMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
-    const standTrimMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
-    materials.push(standBaseMat, standRoofMat, standTrimMat);
+      const standBase = new THREE.Mesh(standBaseGeo, standBaseMat);
+      standBase.position.set(0, 2.1, 0);
+      standBase.castShadow = true;
+      standBase.receiveShadow = true;
+      const standRoof = new THREE.Mesh(standRoofGeo, standRoofMat);
+      standRoof.position.set(0.6, 6.8, 0);
+      standRoof.castShadow = true;
+      const standTrim = new THREE.Mesh(standTrimGeo, standTrimMat);
+      standTrim.position.set(4.1, 4.4, 0);
+      standGroup.add(standBase, standRoof, standTrim);
+      group.add(standGroup);
 
-    const standBase = new THREE.Mesh(standBaseGeo, standBaseMat);
-    standBase.position.set(0, 2.1, 0);
-    standBase.castShadow = true;
-    standBase.receiveShadow = true;
-
-    const standRoof = new THREE.Mesh(standRoofGeo, standRoofMat);
-    standRoof.position.set(0.6, 6.8, 0);
-    standRoof.castShadow = true;
-
-    const standTrim = new THREE.Mesh(standTrimGeo, standTrimMat);
-    standTrim.position.set(4.1, 4.4, 0);
-
-    standGroup.add(standBase, standRoof, standTrim);
-    group.add(standGroup);
+      if (propLoader) {
+        void propLoader.loadOne('grandstand').then((loaded) => {
+          if (disposed || !loaded) return;
+          const clone = propLoader.cloneProp('grandstand');
+          if (!clone) return;
+          group.remove(standGroup);
+          standBaseGeo.dispose();
+          standRoofGeo.dispose();
+          standTrimGeo.dispose();
+          standBaseMat.dispose();
+          standRoofMat.dispose();
+          standTrimMat.dispose();
+          mountGrandstandGlb(clone);
+        });
+      } else {
+        geometries.push(standBaseGeo, standRoofGeo, standTrimGeo);
+        materials.push(standBaseMat, standRoofMat, standTrimMat);
+      }
+    }
   } else {
     // --- ORBITAL TUBE (SPACE TRANSPARENT TUNNEL) ---
     const { curbGeo, railGeo, underHullGeo } = buildOrbitalDeckStructures(renderSamples);
@@ -1206,7 +1650,7 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
     glassMesh.renderOrder = 10;
     group.add(glassMesh);
 
-    // Instanced structural tunnel support ribs (every ~15m -> 68 rings, 1 draw call)
+    // Instanced structural tunnel support ribs (1 draw call)
     const ribCount = 68;
     const ribGeo = new THREE.TorusGeometry(TUBE_RADIUS + 0.16, 0.26, 6, 24);
     geometries.push(ribGeo);
@@ -1220,6 +1664,7 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
 
     const ribInst = new THREE.InstancedMesh(ribGeo, ribMat, ribCount);
     ribInst.name = 'orbital-tunnel-ribs';
+    instancedMeshes.push(ribInst);
     const ribMat4 = new THREE.Matrix4();
     const ribBasis = new THREE.Matrix4();
     for (let i = 0; i < ribCount; i++) {
@@ -1248,7 +1693,6 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
       new THREE.Color(0xf5d0fe),
     ];
     for (let i = 0; i < starCount; i++) {
-      // Deterministic Fibonacci-like sphere distribution with pseudo-jitter
       const u = ((i * 0.61803398875) % 1) * 2 - 1;
       const phi = (i * 2.39996323) % (Math.PI * 2);
       const rad = 340 + ((i * 47) % 130);
@@ -1279,63 +1723,48 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
     stars.name = 'orbital-starfield';
     group.add(stars);
 
-    // Low-poly cosmic planets outside the track loop
-    const gasGiantGeo = new THREE.IcosahedronGeometry(36, 2);
-    const ringGeo = new THREE.RingGeometry(46, 70, 32);
+    // Custom Procedural Shader Planets
+    const gasGiantGeo = new THREE.IcosahedronGeometry(36, 3);
+    const ringGeo = new THREE.RingGeometry(46, 70, 48);
     ringGeo.rotateX(Math.PI / 2 - 0.35);
-    const moonGeo = new THREE.IcosahedronGeometry(18, 2);
-    const dwarfGeo = new THREE.IcosahedronGeometry(15, 1);
+    const moonGeo = new THREE.IcosahedronGeometry(18, 3);
+    const dwarfGeo = new THREE.IcosahedronGeometry(15, 2);
     geometries.push(gasGiantGeo, ringGeo, moonGeo, dwarfGeo);
 
-    const gasGiantMat = new THREE.MeshStandardMaterial({
-      color: 0x6366f1,
-      emissive: 0x1e1b4b,
-      roughness: 0.7,
-      flatShading: true,
-    });
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x67e8f9,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.55,
-      fog: false,
-    });
-    const moonMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x083344,
-      roughness: 0.6,
-      flatShading: true,
-    });
-    const dwarfMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0x431407,
-      roughness: 0.75,
-      flatShading: true,
-    });
+    const gasGiantMat = createGasGiantShaderMaterial();
+    const ringMat = createGasRingShaderMaterial();
+    const moonMat = createIceMoonShaderMaterial();
+    const dwarfMat = createDwarfPlanetShaderMaterial();
     materials.push(gasGiantMat, ringMat, moonMat, dwarfMat);
+    animatedShaderMats.push(gasGiantMat, ringMat);
 
     const gasGiant = new THREE.Mesh(gasGiantGeo, gasGiantMat);
+    gasGiant.name = 'orbital-gas-giant';
     gasGiant.position.set(-245, 66, -75);
     const gasRing = new THREE.Mesh(ringGeo, ringMat);
+    gasRing.name = 'orbital-gas-rings';
     gasRing.position.copy(gasGiant.position);
     gasRing.rotation.z = 0.25;
 
     const cyanMoon = new THREE.Mesh(moonGeo, moonMat);
+    cyanMoon.name = 'orbital-ice-moon';
     cyanMoon.position.set(255, 58, 95);
 
     const dwarfPlanet = new THREE.Mesh(dwarfGeo, dwarfMat);
+    dwarfPlanet.name = 'orbital-dwarf-planet';
     dwarfPlanet.position.set(60, -52, 310);
 
     group.add(gasGiant, gasRing, cyanMoon, dwarfPlanet);
 
-    // Instanced low-poly floating asteroids (>32m 3D clearance from tunnel)
-    const asteroidPositions: Array<{ pos: Vec3; scale: number; rx: number; ry: number }> = [];
-    for (let i = 0; i < 120 && asteroidPositions.length < 64; i++) {
+    // Instanced Blender Asteroid Rocks (>32m 3D clearance from tunnel)
+    const asteroidTransforms: THREE.Matrix4[] = [];
+    const astDummy = new THREE.Object3D();
+    for (let i = 0; i < 120 && asteroidTransforms.length < 64; i++) {
       const t = (i * 0.61803398) % 1;
       const s = getTrackPointAtT(track, t);
       const side = i % 2 === 0 ? 1 : -1;
       const lat = (36 + ((i * 23) % 58)) * side;
-      const vert = (((i * 37) % 50) - 25);
+      const vert = ((i * 37) % 50) - 25;
       const cand: Vec3 = {
         x: s.position.x + s.right.x * lat,
         y: s.position.y + vert,
@@ -1344,45 +1773,128 @@ export function buildTrackScene(track: TrackData): BuiltTrack {
       const q = queryClosestTrackPoint(track, cand);
       const dist3d = lengthVec3(subVec3(cand, q.point));
       if (dist3d >= 32) {
-        asteroidPositions.push({
-          pos: cand,
-          scale: 1.6 + ((i * 11) % 7) * 0.55,
-          rx: (i * 0.7) % (Math.PI * 2),
-          ry: (i * 1.1) % (Math.PI * 2),
-        });
+        astDummy.position.set(cand.x, cand.y, cand.z);
+        astDummy.rotation.set((i * 0.7) % (Math.PI * 2), (i * 1.1) % (Math.PI * 2), 0);
+        astDummy.scale.setScalar(1.6 + ((i * 11) % 7) * 0.55);
+        astDummy.updateMatrix();
+        asteroidTransforms.push(astDummy.matrix.clone());
       }
     }
 
-    if (asteroidPositions.length > 0) {
-      const astGeo = new THREE.DodecahedronGeometry(1.0, 0);
-      geometries.push(astGeo);
-      const astMat = new THREE.MeshStandardMaterial({
-        color: 0x64748b,
-        roughness: 0.88,
-        metalness: 0.12,
-        flatShading: true,
-      });
-      materials.push(astMat);
+    if (asteroidTransforms.length > 0) {
+      const builtAsteroids = propLoader
+        ? buildInstancedPropGroup(propLoader, 'asteroid_rock', asteroidTransforms, {
+            castShadow: false,
+            receiveShadow: false,
+            namePrefix: 'orbital-asteroids',
+          })
+        : null;
 
-      const astInst = new THREE.InstancedMesh(astGeo, astMat, asteroidPositions.length);
-      astInst.name = 'orbital-asteroids';
-      const dummy = new THREE.Object3D();
-      for (let i = 0; i < asteroidPositions.length; i++) {
-        const a = asteroidPositions[i];
-        dummy.position.set(a.pos.x, a.pos.y, a.pos.z);
-        dummy.rotation.set(a.rx, a.ry, 0);
-        dummy.scale.setScalar(a.scale);
-        dummy.updateMatrix();
-        astInst.setMatrixAt(i, dummy.matrix);
+      if (builtAsteroids) {
+        group.add(builtAsteroids.group);
+        instancedMeshes.push(...builtAsteroids.instances);
+      } else {
+        const astGeo = new THREE.DodecahedronGeometry(1.0, 0);
+        const astMat = new THREE.MeshStandardMaterial({
+          color: 0x64748b,
+          roughness: 0.88,
+          metalness: 0.12,
+          flatShading: true,
+        });
+        const astInst = new THREE.InstancedMesh(astGeo, astMat, asteroidTransforms.length);
+        astInst.name = 'orbital-asteroids';
+        for (let i = 0; i < asteroidTransforms.length; i++) {
+          astInst.setMatrixAt(i, asteroidTransforms[i]);
+        }
+        astInst.instanceMatrix.needsUpdate = true;
+        group.add(astInst);
+
+        if (propLoader) {
+          void propLoader.loadOne('asteroid_rock').then((loaded) => {
+            if (disposed || !loaded) return;
+            const inst = buildInstancedPropGroup(propLoader, 'asteroid_rock', asteroidTransforms, {
+              castShadow: false,
+              receiveShadow: false,
+              namePrefix: 'orbital-asteroids',
+            });
+            if (!inst) return;
+            group.remove(astInst);
+            astInst.dispose();
+            astGeo.dispose();
+            astMat.dispose();
+            group.add(inst.group);
+            instancedMeshes.push(...inst.instances);
+          });
+        } else {
+          geometries.push(astGeo);
+          materials.push(astMat);
+          instancedMeshes.push(astInst);
+        }
       }
-      astInst.instanceMatrix.needsUpdate = true;
-      group.add(astInst);
+    }
+
+    // 6 Sci-Fi Orbital Beacon Landmarks outside the glass tube (3 instanced draw calls total!)
+    const beaconTransforms: THREE.Matrix4[] = [];
+    const beaconDummy = new THREE.Object3D();
+    for (let i = 0; i < 6; i++) {
+      const t = (i / 6 + 0.08) % 1;
+      const s = getTrackPointAtT(track, t);
+      const side = i % 2 === 0 ? 1 : -1;
+      const cand: Vec3 = {
+        x: s.position.x + s.right.x * side * 34,
+        y: s.position.y - 6 + (i % 3) * 4,
+        z: s.position.z + s.right.z * side * 34,
+      };
+      const q = queryClosestTrackPoint(track, cand);
+      const dist3d = lengthVec3(subVec3(cand, q.point));
+      if (dist3d >= 26) {
+        beaconDummy.position.set(cand.x, cand.y, cand.z);
+        beaconDummy.rotation.set(0.06 * side, i * 1.1, -0.05 * side);
+        beaconDummy.scale.setScalar(1.35);
+        beaconDummy.updateMatrix();
+        beaconTransforms.push(beaconDummy.matrix.clone());
+      }
+    }
+
+    if (beaconTransforms.length > 0 && propLoader) {
+      const builtBeacons = buildInstancedPropGroup(propLoader, 'orbital_beacon', beaconTransforms, {
+        castShadow: false,
+        receiveShadow: false,
+        namePrefix: 'orbital-beacons',
+      });
+      if (builtBeacons) {
+        group.add(builtBeacons.group);
+        instancedMeshes.push(...builtBeacons.instances);
+      } else {
+        void propLoader.loadOne('orbital_beacon').then((loaded) => {
+          if (disposed || !loaded) return;
+          const inst = buildInstancedPropGroup(propLoader, 'orbital_beacon', beaconTransforms, {
+            castShadow: false,
+            receiveShadow: false,
+            namePrefix: 'orbital-beacons',
+          });
+          if (!inst) return;
+          group.add(inst.group);
+          instancedMeshes.push(...inst.instances);
+        });
+      }
     }
   }
 
   return {
     group,
+    update(timeSeconds: number) {
+      for (const mat of animatedShaderMats) {
+        if (mat.uniforms.uTime) {
+          mat.uniforms.uTime.value = timeSeconds;
+        }
+      }
+    },
     dispose() {
+      disposed = true;
+      for (const inst of instancedMeshes) {
+        inst.dispose();
+      }
       for (const geo of geometries) geo.dispose();
       for (const mat of materials) mat.dispose();
       for (const tex of textures) tex.dispose();

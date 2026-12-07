@@ -112,6 +112,38 @@ export class ParticlePool {
     }
   }
 
+  public spawnExhaustShockRing(
+    x: number,
+    y: number,
+    z: number,
+    rightX: number,
+    rightZ: number,
+    fwdX: number,
+    fwdZ: number,
+    colorHex: number,
+    count = 10,
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const radial = 5.5;
+      const c = Math.cos(ang) * radial;
+      const s = Math.sin(ang) * radial;
+      this.spawn(
+        x,
+        y,
+        z,
+        rightX * c - fwdX * 4.5,
+        s,
+        rightZ * c - fwdZ * 4.5,
+        colorHex,
+        1.05,
+        0.08,
+        0.28,
+        0,
+      );
+    }
+  }
+
   public update(dt: number): void {
     let activeCount = 0;
     for (let i = 0; i < MAX_PARTICLES; i++) {

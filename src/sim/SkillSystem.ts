@@ -199,6 +199,7 @@ export function tryActivateSkill(
     const bonus = def.dashSpeedBonus ?? 20;
     caster.kart.dashTimer = def.durationSeconds;
     caster.kart.dashBonusSpeed = bonus;
+    caster.kart.boostColorTier = 'dash';
     const minSurgeSpeed = DEFAULT_VEHICLE_TUNING.maxSpeed + bonus * 0.7;
     if (caster.kart.speed < minSurgeSpeed) {
       caster.kart.speed = minSurgeSpeed;

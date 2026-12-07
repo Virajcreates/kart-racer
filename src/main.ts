@@ -26,6 +26,7 @@ import { ChaseCamera } from './render/ChaseCamera.ts';
 import { getKartAssetKey, KartLoader } from './render/KartLoader.ts';
 import { createPlaceholderKart, type KartView } from './render/KartMesh.ts';
 import { ParticlePool } from './render/ParticlePool.ts';
+import { PropLoader } from './render/PropLoader.ts';
 import { SceneManager } from './render/SceneManager.ts';
 import { SkillViews } from './render/SkillViews.ts';
 import { buildTrackScene, type BuiltTrack } from './render/TrackBuilder.ts';
@@ -33,6 +34,7 @@ import {
   forwardFromYaw,
   interpolateKartPose,
   rightFromYaw,
+  type BoostColorTier,
   type DriftTier,
   type KartPose,
 } from './sim/KartSim.ts';
@@ -64,12 +66,15 @@ if (!appRoot) {
 let track = createTrack('sunset_circuit');
 const raceState = createRaceState(track, 0);
 
+const propLoader = new PropLoader();
+void propLoader.preloadAll();
+
 const sceneManager = new SceneManager({ container: appRoot });
-let builtTrack: BuiltTrack = buildTrackScene(track);
+let builtTrack: BuiltTrack = buildTrackScene(track, propLoader);
 sceneManager.scene.add(builtTrack.group);
 sceneManager.applyEnvironmentTheme(track.id);
 
-const skillViews = new SkillViews();
+const skillViews = new SkillViews(propLoader);
 sceneManager.scene.add(skillViews.group);
 
 const particlePool = new ParticlePool();
@@ -125,6 +130,8 @@ let prevDriftTier: DriftTier = 0;
 let prevBoosting = false;
 let prevWrongWayRespawns = 0;
 let particleEmitAccum = 0;
+const prevRacerDriftTiers: DriftTier[] = [0, 0, 0, 0];
+const prevRacerBoostTiers: BoostColorTier[] = ['none', 'none', 'none', 'none'];
 
 const urlRoomId = new URLSearchParams(window.location.search).get('room') ?? '';
 
@@ -174,7 +181,7 @@ function switchActiveTrack(nextTrackId: TrackId): void {
   builtTrack.dispose();
 
   track = createTrack(nextTrackId);
-  builtTrack = buildTrackScene(track);
+  builtTrack = buildTrackScene(track, propLoader);
   sceneManager.scene.add(builtTrack.group);
   sceneManager.applyEnvironmentTheme(track.id);
   raceHud.setTrack(track);
@@ -250,6 +257,8 @@ function resetAudioTrackers(): void {
   prevDriftTier = 0;
   prevBoosting = false;
   prevWrongWayRespawns = 0;
+  prevRacerDriftTiers.fill(0);
+  prevRacerBoostTiers.fill('none');
   particlePool.clear();
 }
 
@@ -876,6 +885,82 @@ function openSoloCharSelect(): void {
 const scratchExL = new Vector3();
 const scratchExR = new Vector3();
 
+function getBoostParticleColor(tier: BoostColorTier): number {
+  switch (tier) {
+    case 'dash':
+      return 0xff453a;
+    case 'pad':
+      return 0x00f5ff;
+    case 'purple':
+      return 0xd946ef;
+    case 'orange':
+      return 0xf97316;
+    case 'blue':
+      return 0x38bdf8;
+    default:
+      return 0xffaa00;
+  }
+}
+
+function checkRacerVfxTransitions(): void {
+  for (let idx = 0; idx < raceState.racers.length; idx++) {
+    const r = raceState.racers[idx];
+    const k = r.kart;
+    const pos = k.pose.position;
+    const fwd = forwardFromYaw(k.pose.yaw);
+    const right = rightFromYaw(k.pose.yaw);
+    const view = kartViews.get(r.profile.id);
+    const hasExhaust = view ? view.getExhaustWorldPositions(scratchExL, scratchExR) : false;
+
+    const currDriftTier: DriftTier = k.isDrifting ? k.driftTier : 0;
+    const prevDT = prevRacerDriftTiers[idx] ?? 0;
+    if (currDriftTier > prevDT) {
+      const burstColor =
+        currDriftTier === 3 ? 0xc084fc : currDriftTier === 2 ? 0xf97316 : 0x38bdf8;
+      const burstCount = currDriftTier === 3 ? 10 : currDriftTier === 2 ? 8 : 6;
+      for (const side of [-1, 1] as const) {
+        const anchor = hasExhaust ? (side < 0 ? scratchExL : scratchExR) : null;
+        const bx = anchor ? anchor.x + right.x * side * 0.36 : pos.x + right.x * side * 0.78 - fwd.x * 0.75;
+        const by = anchor ? Math.max(pos.y + 0.14, anchor.y - 0.18) : pos.y + 0.16;
+        const bz = anchor ? anchor.z + right.z * side * 0.36 : pos.z + right.z * side * 0.78 - fwd.z * 0.75;
+        particlePool.spawnBurst(bx, by, bz, burstColor, burstCount, 6.5 + currDriftTier * 1.5);
+      }
+    }
+    prevRacerDriftTiers[idx] = currDriftTier;
+
+    const currBoostTier: BoostColorTier =
+      k.dashTimer > 0 ? 'dash' : k.boostTimer > 0 ? k.boostColorTier : 'none';
+    const prevBT = prevRacerBoostTiers[idx] ?? 'none';
+    if (currBoostTier === 'purple' && prevBT !== 'purple') {
+      if (hasExhaust) {
+        particlePool.spawnExhaustShockRing(
+          scratchExL.x,
+          scratchExL.y,
+          scratchExL.z,
+          right.x,
+          right.z,
+          fwd.x,
+          fwd.z,
+          0xf0abfc,
+          10,
+        );
+        particlePool.spawnExhaustShockRing(
+          scratchExR.x,
+          scratchExR.y,
+          scratchExR.z,
+          right.x,
+          right.z,
+          fwd.x,
+          fwd.z,
+          0xf0abfc,
+          10,
+        );
+      }
+    }
+    prevRacerBoostTiers[idx] = currBoostTier;
+  }
+}
+
 function emitKartParticles(): void {
   for (const r of raceState.racers) {
     const k = r.kart;
@@ -894,44 +979,58 @@ function emitKartParticles(): void {
             : k.driftTier === 1
               ? 0x38bdf8
               : 0xd1d5db;
+      const streamCount = k.driftTier === 3 ? 3 : k.driftTier === 2 ? 2 : 1;
+      const sparkSize = k.driftTier === 3 ? 1.25 : k.driftTier === 2 ? 1.08 : k.driftTier === 1 ? 0.92 : 0.7;
 
       for (const side of [-1, 1] as const) {
         const anchor = hasExhaust ? (side < 0 ? scratchExL : scratchExR) : null;
-        const wx = anchor ? anchor.x + right.x * side * 0.22 : pos.x + right.x * side * 0.76 - fwd.x * 0.75;
+        const wx = anchor ? anchor.x + right.x * side * 0.34 : pos.x + right.x * side * 0.76 - fwd.x * 0.75;
         const wy = anchor ? Math.max(pos.y + 0.12, anchor.y - 0.18) : pos.y + 0.14;
-        const wz = anchor ? anchor.z + right.z * side * 0.22 : pos.z + right.z * side * 0.76 - fwd.z * 0.75;
-        particlePool.spawn(
-          wx,
-          wy,
-          wz,
-          -fwd.x * 4 + (Math.random() - 0.5) * 3,
-          1.4 + Math.random() * 2.2,
-          -fwd.z * 4 + (Math.random() - 0.5) * 3,
-          sparkColor,
-          k.driftTier > 0 ? 0.95 : 0.7,
-          0.12,
-          0.26,
-          -8,
-        );
+        const wz = anchor ? anchor.z + right.z * side * 0.34 : pos.z + right.z * side * 0.76 - fwd.z * 0.75;
+        for (let c = 0; c < streamCount; c++) {
+          const col = k.driftTier === 3 && c === 0 ? 0xffffff : sparkColor;
+          particlePool.spawn(
+            wx + (Math.random() - 0.5) * 0.16,
+            wy + (Math.random() - 0.5) * 0.08,
+            wz + (Math.random() - 0.5) * 0.16,
+            -fwd.x * (4 + k.driftTier * 1.4) + (Math.random() - 0.5) * 3.5,
+            1.4 + Math.random() * 2.4,
+            -fwd.z * (4 + k.driftTier * 1.4) + (Math.random() - 0.5) * 3.5,
+            col,
+            sparkSize,
+            0.12,
+            0.24 + k.driftTier * 0.04,
+            -8,
+          );
+        }
       }
     }
 
     if (k.boostTimer > 0 || k.dashTimer > 0) {
-      const trailColor =
-        k.dashTimer > 0 ? 0xff453a : k.onBoostPad ? 0x00f5ff : 0xffaa00;
+      const activeTier: BoostColorTier =
+        k.dashTimer > 0
+          ? 'dash'
+          : k.boostColorTier !== 'none'
+            ? k.boostColorTier
+            : k.onBoostPad
+              ? 'pad'
+              : 'blue';
+      const trailColor = getBoostParticleColor(activeTier);
+      const streakScale = activeTier === 'purple' || activeTier === 'dash' ? 1.3 : activeTier === 'orange' ? 1.15 : 0.95;
+
       if (hasExhaust) {
         for (const anchor of [scratchExL, scratchExR]) {
           particlePool.spawn(
             anchor.x + (Math.random() - 0.5) * 0.12,
             anchor.y + (Math.random() - 0.5) * 0.08,
             anchor.z + (Math.random() - 0.5) * 0.12,
-            -fwd.x * 6,
-            0.5 + Math.random() * 1.2,
-            -fwd.z * 6,
+            -fwd.x * 7,
+            0.4 + Math.random() * 1.1,
+            -fwd.z * 7,
             trailColor,
-            1.05,
+            streakScale,
             0.1,
-            0.22,
+            0.24,
             0,
           );
         }
@@ -943,13 +1042,13 @@ function emitKartParticles(): void {
           exX + (Math.random() - 0.5) * 0.35,
           exY,
           exZ + (Math.random() - 0.5) * 0.35,
-          -fwd.x * 6,
-          0.5 + Math.random() * 1.2,
-          -fwd.z * 6,
+          -fwd.x * 7,
+          0.4 + Math.random() * 1.1,
+          -fwd.z * 7,
           trailColor,
-          1.1,
+          streakScale,
           0.1,
-          0.22,
+          0.24,
           0,
         );
       }
@@ -1093,6 +1192,10 @@ sceneManager.start((dt, elapsed) => {
       isOffRoad: player.kart.isOffRoad,
     });
 
+    if (raceState.phase === 'racing' || raceState.phase === 'finished') {
+      checkRacerVfxTransitions();
+    }
+
     particleEmitAccum += dt;
     if (particleEmitAccum >= 0.033) {
       particleEmitAccum = 0;
@@ -1224,6 +1327,7 @@ sceneManager.start((dt, elapsed) => {
 
     view.sync(pose, racer.kart, elapsed);
   }
+  builtTrack.update(elapsed);
   skillViews.sync(raceState.skillWorld, elapsed);
 
   const player = getPlayerEntry(raceState);

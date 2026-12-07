@@ -1130,6 +1130,46 @@ canvas {
   mask-image: radial-gradient(circle at 50% 50%, transparent 48%, black 88%);
 }
 
+#speed-lines[data-boost-tier='blue'] {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(56, 189, 248, 0.22) 0deg 1.2deg,
+    transparent 1.2deg 9deg
+  );
+}
+
+#speed-lines[data-boost-tier='orange'] {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(251, 146, 60, 0.25) 0deg 1.3deg,
+    transparent 1.3deg 8.5deg
+  );
+}
+
+#speed-lines[data-boost-tier='purple'] {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(217, 70, 239, 0.3) 0deg 1.5deg,
+    transparent 1.5deg 8deg
+  );
+}
+
+#speed-lines[data-boost-tier='pad'] {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(0, 240, 255, 0.24) 0deg 1.3deg,
+    transparent 1.3deg 8.5deg
+  );
+}
+
+#speed-lines[data-boost-tier='dash'] {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(255, 69, 58, 0.28) 0deg 1.5deg,
+    transparent 1.5deg 8deg
+  );
+}
+
 #hit-flash {
   position: fixed;
   inset: 0;

@@ -15,6 +15,9 @@ export class SceneManager {
   private readonly timer: THREE.Timer;
   private readonly resizeHandler: () => void;
   private readonly skyMesh: THREE.Mesh;
+  private readonly pmremGenerator: THREE.PMREMGenerator;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private currentEnvTheme: TrackId | null = null;
   private readonly skyUniforms: {
     topColor: { value: THREE.Color };
     bottomColor: { value: THREE.Color };
@@ -123,6 +126,7 @@ export class SceneManager {
 
     this.timer = new THREE.Timer();
     this.timer.connect(document);
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
 
     this.resizeHandler = () => {
       const width = window.innerWidth;
@@ -141,7 +145,108 @@ export class SceneManager {
     });
   }
 
+  private buildThemeEnvironment(theme: TrackId): void {
+    if (this.currentEnvTheme === theme && this.envRenderTarget) return;
+    this.currentEnvTheme = theme;
+
+    const envScene = new THREE.Scene();
+    const disposables: Array<{ dispose: () => void }> = [];
+
+    const domeGeo = new THREE.SphereGeometry(12, 16, 10);
+    disposables.push(domeGeo);
+
+    if (theme === 'orbital_tube') {
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0x0b1228,
+        side: THREE.BackSide,
+      });
+      disposables.push(domeMat);
+      envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+      const panelGeo = new THREE.PlaneGeometry(10, 6);
+      disposables.push(panelGeo);
+
+      const cyanPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x00f5ff).multiplyScalar(2.4),
+        side: THREE.DoubleSide,
+      });
+      const magentaPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xe879f9).multiplyScalar(2.1),
+        side: THREE.DoubleSide,
+      });
+      const starPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xdcecff).multiplyScalar(1.9),
+        side: THREE.DoubleSide,
+      });
+      disposables.push(cyanPanelMat, magentaPanelMat, starPanelMat);
+
+      const pCyan = new THREE.Mesh(panelGeo, cyanPanelMat);
+      pCyan.position.set(7, 4, 4);
+      pCyan.lookAt(0, 0, 0);
+
+      const pMag = new THREE.Mesh(panelGeo, magentaPanelMat);
+      pMag.position.set(-7, 3.5, -4);
+      pMag.lookAt(0, 0, 0);
+
+      const pTop = new THREE.Mesh(panelGeo, starPanelMat);
+      pTop.position.set(0, 8, -2);
+      pTop.lookAt(0, 0, 0);
+
+      envScene.add(pCyan, pMag, pTop);
+    } else {
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0x5aa8e8,
+        side: THREE.BackSide,
+      });
+      disposables.push(domeMat);
+      envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+      const panelGeo = new THREE.PlaneGeometry(12, 7);
+      disposables.push(panelGeo);
+
+      const sunPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffdfa0).multiplyScalar(2.6),
+        side: THREE.DoubleSide,
+      });
+      const skyBounceMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x9be2ff).multiplyScalar(1.6),
+        side: THREE.DoubleSide,
+      });
+      const turfBounceMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x4f7d40).multiplyScalar(0.9),
+        side: THREE.DoubleSide,
+      });
+      disposables.push(sunPanelMat, skyBounceMat, turfBounceMat);
+
+      const pSun = new THREE.Mesh(panelGeo, sunPanelMat);
+      pSun.position.set(6, 7, 5);
+      pSun.lookAt(0, 0, 0);
+
+      const pSky = new THREE.Mesh(panelGeo, skyBounceMat);
+      pSky.position.set(-6, 5, -5);
+      pSky.lookAt(0, 0, 0);
+
+      const pGround = new THREE.Mesh(panelGeo, turfBounceMat);
+      pGround.position.set(0, -7, 0);
+      pGround.lookAt(0, 0, 0);
+
+      envScene.add(pSun, pSky, pGround);
+    }
+
+    const nextTarget = this.pmremGenerator.fromScene(envScene, 0.04);
+    for (const d of disposables) d.dispose();
+
+    const prevTarget = this.envRenderTarget;
+    this.envRenderTarget = nextTarget;
+    this.scene.environment = nextTarget.texture;
+    this.scene.environmentIntensity = theme === 'orbital_tube' ? 0.92 : 0.85;
+    if (prevTarget) {
+      prevTarget.dispose();
+    }
+  }
+
   public applyEnvironmentTheme(theme: TrackId): void {
+    this.buildThemeEnvironment(theme);
     if (theme === 'orbital_tube') {
       const bg = new THREE.Color(0x060918);
       this.scene.background = bg;
@@ -201,6 +306,12 @@ export class SceneManager {
     this.timer.dispose();
     this.skyMesh.geometry.dispose();
     (this.skyMesh.material as THREE.Material).dispose();
+    this.scene.environment = null;
+    if (this.envRenderTarget) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = null;
+    }
+    this.pmremGenerator.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement) {
       this.renderer.domElement.parentElement.removeChild(this.renderer.domElement);
