@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { DriftTier, KartPose, KartState } from '../sim/KartSim.ts';
+import type { LoadedKartNodes } from './KartLoader.ts';
 
 export interface KartView {
   readonly group: THREE.Group;
+  attachModel(nodes: LoadedKartNodes): void;
+  getExhaustWorldPositions(outLeft: THREE.Vector3, outRight: THREE.Vector3): boolean;
   sync(pose: KartPose, state: Readonly<KartState>, timeSeconds: number): void;
   dispose(): void;
 }
@@ -38,6 +41,19 @@ function mergeSubparts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged;
 }
 
+function wrapFrontWheelInSteerPivot(wheel: THREE.Object3D): THREE.Group {
+  const parent = wheel.parent;
+  const steerPivot = new THREE.Group();
+  steerPivot.name = `${wheel.name}_SteerPivot`;
+  steerPivot.position.copy(wheel.position);
+  wheel.position.set(0, 0, 0);
+  if (parent) {
+    parent.add(steerPivot);
+  }
+  steerPivot.add(wheel);
+  return steerPivot;
+}
+
 export function createPlaceholderKart(color = 0xff3b30): KartView {
   const group = new THREE.Group();
   group.name = 'arcade-kart';
@@ -45,12 +61,18 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   const chassisPivot = new THREE.Group();
   group.add(chassisPivot);
 
-  const driverPivot = new THREE.Group();
-  driverPivot.position.set(0, 0.56, 0.08);
-  chassisPivot.add(driverPivot);
+  const placeholderRoot = new THREE.Group();
+  placeholderRoot.name = 'placeholder-kart-rig';
+  chassisPivot.add(placeholderRoot);
 
-  const geometries: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [];
+  let driverPivot: THREE.Object3D = new THREE.Group();
+  driverPivot.position.set(0, 0.56, 0.08);
+  placeholderRoot.add(driverPivot);
+
+  const placeholderGeometries: THREE.BufferGeometry[] = [];
+  const placeholderMaterials: THREE.Material[] = [];
+  const vfxGeometries: THREE.BufferGeometry[] = [];
+  const vfxMaterials: THREE.Material[] = [];
 
   const accentHex = TRIM_BY_COLOR[color] ?? 0xffd60a;
 
@@ -89,6 +111,16 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
     roughness: 0.88,
     metalness: 0.05,
   });
+  placeholderMaterials.push(
+    bodyMat,
+    trimMat,
+    darkMetalMat,
+    chromeMat,
+    visorMat,
+    helmetMat,
+    wheelMat,
+  );
+
   const sparkMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const boostMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
   const shieldMat = new THREE.MeshBasicMaterial({
@@ -97,18 +129,7 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
     opacity: 0.34,
     depthWrite: false,
   });
-  materials.push(
-    bodyMat,
-    trimMat,
-    darkMetalMat,
-    chromeMat,
-    visorMat,
-    helmetMat,
-    wheelMat,
-    sparkMat,
-    boostMat,
-    shieldMat,
-  );
+  vfxMaterials.push(sparkMat, boostMat, shieldMat);
 
   // Wheel geometry (merged tire + hub with 2 material groups = 1 draw call per wheel!)
   const tireRaw = new THREE.CylinderGeometry(0.28, 0.28, 0.27, 12);
@@ -124,11 +145,11 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   const wheelGeo = mergeGeometries([tireNonIdx, hubNonIdx], true);
   tireNonIdx.dispose();
   hubNonIdx.dispose();
-  geometries.push(wheelGeo);
+  placeholderGeometries.push(wheelGeo);
 
   const wheelMats = [wheelMat, trimMat];
-  const frontPivots: THREE.Group[] = [];
-  const wheelMeshes: THREE.Mesh[] = [];
+  let frontPivots: THREE.Object3D[] = [];
+  let wheelMeshes: THREE.Object3D[] = [];
   const wheelConfigs: ReadonlyArray<{
     pos: readonly [number, number, number];
     isFront: boolean;
@@ -150,7 +171,7 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
     wheelMesh.receiveShadow = true;
 
     steerPivot.add(wheelMesh);
-    chassisPivot.add(steerPivot);
+    placeholderRoot.add(steerPivot);
     if (cfg.isFront) frontPivots.push(steerPivot);
     wheelMeshes.push(wheelMesh);
   }
@@ -171,11 +192,11 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   rEndPart.translate(0.68, 0.86, 0.96);
 
   const bodyGeo = mergeSubparts([tubPart, nosePart, lEndPart, rEndPart]);
-  geometries.push(bodyGeo);
+  placeholderGeometries.push(bodyGeo);
   const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
-  chassisPivot.add(bodyMesh);
+  placeholderRoot.add(bodyMesh);
 
   // Merged accent trim (front wing + left/right side pods + rear spoiler wing) -> 1 draw call
   const frontWingPart = new THREE.BoxGeometry(1.36, 0.08, 0.34);
@@ -188,11 +209,11 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   wingPart.translate(0, 0.85, 0.96);
 
   const trimGeo = mergeSubparts([frontWingPart, lPodPart, rPodPart, wingPart]);
-  geometries.push(trimGeo);
+  placeholderGeometries.push(trimGeo);
   const trimMesh = new THREE.Mesh(trimGeo, trimMat);
   trimMesh.castShadow = true;
   trimMesh.receiveShadow = true;
-  chassisPivot.add(trimMesh);
+  placeholderRoot.add(trimMesh);
 
   // Merged dark metal frame (rear engine block + wing struts + steering column) -> 1 draw call
   const enginePart = new THREE.BoxGeometry(0.76, 0.34, 0.52);
@@ -206,10 +227,10 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   steerColPart.translate(0, 0.55, -0.44);
 
   const metalGeo = mergeSubparts([enginePart, lStrutPart, rStrutPart, steerColPart]);
-  geometries.push(metalGeo);
+  placeholderGeometries.push(metalGeo);
   const metalMesh = new THREE.Mesh(metalGeo, darkMetalMat);
   metalMesh.castShadow = true;
-  chassisPivot.add(metalMesh);
+  placeholderRoot.add(metalMesh);
 
   // Merged dual chrome exhaust pipes -> 1 draw call
   const lPipePart = new THREE.CylinderGeometry(0.08, 0.1, 0.46, 8);
@@ -219,22 +240,22 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   rPipePart.rotateX(Math.PI / 2 - 0.25);
   rPipePart.translate(0.26, 0.48, 1.14);
   const pipesGeo = mergeSubparts([lPipePart, rPipePart]);
-  geometries.push(pipesGeo);
-  chassisPivot.add(new THREE.Mesh(pipesGeo, chromeMat));
+  placeholderGeometries.push(pipesGeo);
+  placeholderRoot.add(new THREE.Mesh(pipesGeo, chromeMat));
 
-  // Steering wheel (rotates with steerVisual)
+  // Steering wheel (rotates with steerVisual on placeholder)
   const steerWheelGeo = new THREE.TorusGeometry(0.14, 0.03, 6, 12);
-  geometries.push(steerWheelGeo);
-  const steerWheelMesh = new THREE.Mesh(steerWheelGeo, darkMetalMat);
+  placeholderGeometries.push(steerWheelGeo);
+  let steerWheelMesh: THREE.Mesh | null = new THREE.Mesh(steerWheelGeo, darkMetalMat);
   steerWheelMesh.position.set(0, 0.68, -0.34);
   steerWheelMesh.rotation.x = -0.5;
-  chassisPivot.add(steerWheelMesh);
+  placeholderRoot.add(steerWheelMesh);
 
   // Stylized Driver torso + helmet + visor (leans into turns)
   const torsoGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.44, 8);
   const helmetGeo = new THREE.IcosahedronGeometry(0.24, 1);
   const visorGeo = new THREE.BoxGeometry(0.34, 0.12, 0.16);
-  geometries.push(torsoGeo, helmetGeo, visorGeo);
+  placeholderGeometries.push(torsoGeo, helmetGeo, visorGeo);
 
   const torso = new THREE.Mesh(torsoGeo, bodyMat);
   torso.position.set(0, 0.2, 0);
@@ -246,40 +267,99 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   visor.position.set(0, 0.56, -0.18);
   driverPivot.add(torso, helmet, visor);
 
-  // Rear drift sparks
-  const sparkGeo = new THREE.OctahedronGeometry(0.25, 0);
-  geometries.push(sparkGeo);
+  // Exhaust tip anchors (rebound to Exhaust_L / Exhaust_R once GLB loads)
+  let exhaustLeftAnchor = new THREE.Object3D();
+  exhaustLeftAnchor.position.set(-0.26, 0.48, 1.24);
+  let exhaustRightAnchor = new THREE.Object3D();
+  exhaustRightAnchor.position.set(0.26, 0.48, 1.24);
+  chassisPivot.add(exhaustLeftAnchor, exhaustRightAnchor);
+
+  // Rear drift sparks (attached to exhaust anchors)
+  const sparkGeo = new THREE.OctahedronGeometry(0.24, 0);
+  vfxGeometries.push(sparkGeo);
   const leftSpark = new THREE.Mesh(sparkGeo, sparkMat);
-  leftSpark.position.set(-0.96, 0.24, 0.92);
+  leftSpark.position.set(-0.52, -0.24, -0.22);
+  leftSpark.renderOrder = 2;
   leftSpark.visible = false;
   const rightSpark = new THREE.Mesh(sparkGeo, sparkMat);
-  rightSpark.position.set(0.96, 0.24, 0.92);
+  rightSpark.position.set(0.52, -0.24, -0.22);
+  rightSpark.renderOrder = 2;
   rightSpark.visible = false;
-  chassisPivot.add(leftSpark, rightSpark);
+  exhaustLeftAnchor.add(leftSpark);
+  exhaustRightAnchor.add(rightSpark);
 
-  // Dual exhaust boost flames
-  const flameGeo = new THREE.ConeGeometry(0.16, 0.82, 8);
+  // Dual exhaust boost flames (attached to exhaust anchors)
+  const flameGeo = new THREE.ConeGeometry(0.15, 0.8, 8);
   flameGeo.rotateX(Math.PI / 2);
-  geometries.push(flameGeo);
+  vfxGeometries.push(flameGeo);
   const leftFlame = new THREE.Mesh(flameGeo, boostMat);
-  leftFlame.position.set(-0.26, 0.52, 1.48);
+  leftFlame.position.set(0, 0, 0.34);
+  leftFlame.renderOrder = 2;
   leftFlame.visible = false;
   const rightFlame = new THREE.Mesh(flameGeo, boostMat);
-  rightFlame.position.set(0.26, 0.52, 1.48);
+  rightFlame.position.set(0, 0, 0.34);
+  rightFlame.renderOrder = 2;
   rightFlame.visible = false;
-  chassisPivot.add(leftFlame, rightFlame);
+  exhaustLeftAnchor.add(leftFlame);
+  exhaustRightAnchor.add(rightFlame);
 
-  // Translucent Aegis Pulse Shield dome
+  // Translucent Aegis Pulse Shield dome (renderOrder=6 < orbital-glass-tube renderOrder=10)
   const shieldGeo = new THREE.SphereGeometry(1.65, 16, 12);
-  geometries.push(shieldGeo);
+  vfxGeometries.push(shieldGeo);
   const shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
   shieldMesh.position.set(0, 0.65, 0);
   shieldMesh.renderOrder = 6;
   shieldMesh.visible = false;
   group.add(shieldMesh);
 
+  let loadedNodes: LoadedKartNodes | null = null;
+  let placeholderDisposed = false;
+
+  const disposePlaceholder = () => {
+    if (placeholderDisposed) return;
+    placeholderDisposed = true;
+    chassisPivot.remove(placeholderRoot);
+    for (const geo of placeholderGeometries) geo.dispose();
+    for (const mat of placeholderMaterials) mat.dispose();
+  };
+
   return {
     group,
+    attachModel(nodes: LoadedKartNodes) {
+      if (loadedNodes) {
+        chassisPivot.remove(loadedNodes.root);
+      }
+      disposePlaceholder();
+      steerWheelMesh = null;
+
+      loadedNodes = nodes;
+      chassisPivot.add(nodes.root);
+
+      const steerFL = wrapFrontWheelInSteerPivot(nodes.wheelFL);
+      const steerFR = wrapFrontWheelInSteerPivot(nodes.wheelFR);
+      frontPivots = [steerFL, steerFR];
+      wheelMeshes = [nodes.wheelFL, nodes.wheelFR, nodes.wheelRL, nodes.wheelRR];
+      driverPivot = nodes.driverRoot;
+
+      chassisPivot.remove(exhaustLeftAnchor, exhaustRightAnchor);
+      exhaustLeftAnchor = nodes.exhaustL;
+      exhaustRightAnchor = nodes.exhaustR;
+
+      // Attach flames & drift charge sparks directly to Exhaust_L / Exhaust_R
+      leftFlame.position.set(0, 0, 0.34);
+      rightFlame.position.set(0, 0, 0.34);
+      leftSpark.position.set(-0.24, -0.18, 0.04);
+      rightSpark.position.set(0.24, -0.18, 0.04);
+      exhaustLeftAnchor.add(leftFlame, leftSpark);
+      exhaustRightAnchor.add(rightFlame, rightSpark);
+    },
+    getExhaustWorldPositions(outLeft: THREE.Vector3, outRight: THREE.Vector3): boolean {
+      exhaustLeftAnchor.updateWorldMatrix(true, false);
+      exhaustRightAnchor.updateWorldMatrix(true, false);
+      exhaustLeftAnchor.getWorldPosition(outLeft);
+      exhaustRightAnchor.getWorldPosition(outRight);
+      return true;
+    },
     sync(pose: KartPose, state: Readonly<KartState>, timeSeconds: number) {
       group.position.set(
         pose.position.x,
@@ -290,8 +370,13 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
       group.rotation.set(pose.pitch, pose.yaw, pose.roll);
 
       chassisPivot.rotation.set(0, pose.visualSlipYaw + state.spinoutVisualAngle, 0);
-      driverPivot.rotation.z = -state.steerVisual * 0.24;
-      steerWheelMesh.rotation.z = -state.steerVisual * 0.65;
+
+      // Smoothly lean Driver_Root into turns and drifts
+      const driftLean = state.isDrifting ? state.driftDir * 0.06 : 0;
+      driverPivot.rotation.z = -(state.steerVisual * 0.24 + driftLean);
+      if (steerWheelMesh) {
+        steerWheelMesh.rotation.z = -state.steerVisual * 0.65;
+      }
 
       const frontAngle = -state.steerVisual * 0.42;
       for (const fp of frontPivots) {
@@ -343,8 +428,9 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
       }
     },
     dispose() {
-      for (const geo of geometries) geo.dispose();
-      for (const mat of materials) mat.dispose();
+      disposePlaceholder();
+      for (const geo of vfxGeometries) geo.dispose();
+      for (const mat of vfxMaterials) mat.dispose();
     },
   };
 }

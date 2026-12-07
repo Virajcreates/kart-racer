@@ -1,4 +1,5 @@
 import './style.css';
+import { Vector3 } from 'three';
 import { AudioEngine } from './audio/AudioEngine.ts';
 import { RACER_ROSTER } from './config/raceConfig.ts';
 import type { TrackId } from './config/tracks.ts';
@@ -22,6 +23,7 @@ import type {
 } from './net/Protocol.ts';
 import { generateShortRoomCode, RoomManager } from './net/RoomManager.ts';
 import { ChaseCamera } from './render/ChaseCamera.ts';
+import { getKartAssetKey, KartLoader } from './render/KartLoader.ts';
 import { createPlaceholderKart, type KartView } from './render/KartMesh.ts';
 import { ParticlePool } from './render/ParticlePool.ts';
 import { SceneManager } from './render/SceneManager.ts';
@@ -73,12 +75,22 @@ sceneManager.scene.add(skillViews.group);
 const particlePool = new ParticlePool();
 sceneManager.scene.add(particlePool.mesh);
 
+const kartLoader = new KartLoader();
 const kartViews = new Map<string, KartView>();
 for (const racer of raceState.racers) {
   const view = createPlaceholderKart(racer.profile.colorHex);
   view.group.name = `kart-${racer.profile.name.toLowerCase()}`;
   sceneManager.scene.add(view.group);
   kartViews.set(racer.profile.id, view);
+
+  const assetKey = getKartAssetKey(racer.profile.id);
+  void kartLoader.loadOne(assetKey).then((loaded) => {
+    if (!loaded) return;
+    const nodes = kartLoader.cloneKartModel(assetKey);
+    if (nodes) {
+      view.attachModel(nodes);
+    }
+  });
 }
 
 const audioEngine = new AudioEngine();
@@ -861,12 +873,17 @@ function openSoloCharSelect(): void {
   charSelect.show(track.id);
 }
 
+const scratchExL = new Vector3();
+const scratchExR = new Vector3();
+
 function emitKartParticles(): void {
   for (const r of raceState.racers) {
     const k = r.kart;
     const pos = k.pose.position;
     const fwd = forwardFromYaw(k.pose.yaw);
     const right = rightFromYaw(k.pose.yaw);
+    const view = kartViews.get(r.profile.id);
+    const hasExhaust = view ? view.getExhaustWorldPositions(scratchExL, scratchExR) : false;
 
     if (k.isDrifting && Math.abs(k.speed) > 12) {
       const sparkColor =
@@ -878,10 +895,11 @@ function emitKartParticles(): void {
               ? 0x38bdf8
               : 0xd1d5db;
 
-      for (const side of [-0.76, 0.76]) {
-        const wx = pos.x + right.x * side - fwd.x * 0.75;
-        const wy = pos.y + 0.14;
-        const wz = pos.z + right.z * side - fwd.z * 0.75;
+      for (const side of [-1, 1] as const) {
+        const anchor = hasExhaust ? (side < 0 ? scratchExL : scratchExR) : null;
+        const wx = anchor ? anchor.x + right.x * side * 0.22 : pos.x + right.x * side * 0.76 - fwd.x * 0.75;
+        const wy = anchor ? Math.max(pos.y + 0.12, anchor.y - 0.18) : pos.y + 0.14;
+        const wz = anchor ? anchor.z + right.z * side * 0.22 : pos.z + right.z * side * 0.76 - fwd.z * 0.75;
         particlePool.spawn(
           wx,
           wy,
@@ -901,22 +919,40 @@ function emitKartParticles(): void {
     if (k.boostTimer > 0 || k.dashTimer > 0) {
       const trailColor =
         k.dashTimer > 0 ? 0xff453a : k.onBoostPad ? 0x00f5ff : 0xffaa00;
-      const exX = pos.x - fwd.x * 1.25;
-      const exY = pos.y + 0.45;
-      const exZ = pos.z - fwd.z * 1.25;
-      particlePool.spawn(
-        exX + (Math.random() - 0.5) * 0.35,
-        exY,
-        exZ + (Math.random() - 0.5) * 0.35,
-        -fwd.x * 6,
-        0.5 + Math.random() * 1.2,
-        -fwd.z * 6,
-        trailColor,
-        1.1,
-        0.1,
-        0.22,
-        0,
-      );
+      if (hasExhaust) {
+        for (const anchor of [scratchExL, scratchExR]) {
+          particlePool.spawn(
+            anchor.x + (Math.random() - 0.5) * 0.12,
+            anchor.y + (Math.random() - 0.5) * 0.08,
+            anchor.z + (Math.random() - 0.5) * 0.12,
+            -fwd.x * 6,
+            0.5 + Math.random() * 1.2,
+            -fwd.z * 6,
+            trailColor,
+            1.05,
+            0.1,
+            0.22,
+            0,
+          );
+        }
+      } else {
+        const exX = pos.x - fwd.x * 1.25;
+        const exY = pos.y + 0.45;
+        const exZ = pos.z - fwd.z * 1.25;
+        particlePool.spawn(
+          exX + (Math.random() - 0.5) * 0.35,
+          exY,
+          exZ + (Math.random() - 0.5) * 0.35,
+          -fwd.x * 6,
+          0.5 + Math.random() * 1.2,
+          -fwd.z * 6,
+          trailColor,
+          1.1,
+          0.1,
+          0.22,
+          0,
+        );
+      }
     }
   }
 }

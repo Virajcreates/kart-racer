@@ -32,3 +32,9 @@ verify_*.mjs
 verify_*.ts
 smoke*.mjs
 smoke*.png
+
+# Blender intermediate .blend outputs (keep scripts & exported GLBs tracked)
+tools/blender/out/*.blend
+tools/blender/out/*.blend1
+__pycache__/
+*.pyc
