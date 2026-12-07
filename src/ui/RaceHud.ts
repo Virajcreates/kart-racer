@@ -1,9 +1,11 @@
 import { TOTAL_LAPS } from '../config/raceConfig.ts';
-import { SKILL_BY_RACER_ID } from '../config/skills.ts';
+import { SKILL_BY_RACER_ID, type SkillId } from '../config/skills.ts';
 import type { NetRole } from '../net/Protocol.ts';
 import { getPlayerEntry, type RaceState } from '../sim/RaceSim.ts';
 import type { SkillEvent } from '../sim/SkillSystem.ts';
 import type { TrackData } from '../sim/TrackMath.ts';
+import { getSkillIconSvg, UI_ICONS } from './icons.ts';
+import { moveFocusInContainer, type UiNavAction } from './ScreenManager.ts';
 
 function formatRaceTime(seconds: number): string {
   const clamped = Math.max(0, seconds);
@@ -24,31 +26,41 @@ function hexToCss(hex: number): string {
   return `#${hex.toString(16).padStart(6, '0')}`;
 }
 
-const RING_RADIUS = 24;
+const RING_RADIUS = 23;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const SPEED_ARC_LENGTH = 188.5; // Half-circle arc radius 60 -> pi * 60 = 188.495
 const MINIMAP_SIZE = 148;
 
 export class RaceHud {
-  private readonly panelEl: HTMLDivElement;
-  private readonly rankValueEl: HTMLElement;
+  private readonly hudLayerEl: HTMLDivElement;
+  private readonly topLeftEl: HTMLDivElement;
   private readonly lapValueEl: HTMLElement;
   private readonly timeValueEl: HTMLElement;
+  private readonly netPillEl: HTMLDivElement;
+
+  private readonly topRightEl: HTMLDivElement;
+  private readonly rankBadgeEl: HTMLDivElement;
+  private readonly rankValueEl: HTMLElement;
   private readonly standingsListEl: HTMLElement;
+
+  private readonly speedoEl: HTMLDivElement;
+  private readonly speedArcFgEl: SVGPathElement;
+  private readonly speedNumEl: HTMLElement;
+  private readonly speedStateEl: HTMLElement;
+  private readonly boostFillEl: HTMLDivElement;
+  private readonly driftPipEls: HTMLSpanElement[];
 
   private readonly bannerEl: HTMLDivElement;
   private readonly wrongWayEl: HTMLDivElement;
   private readonly alertPillEl: HTMLDivElement;
-  private readonly netPillEl: HTMLDivElement;
+  private readonly muteToastEl: HTMLDivElement;
   private readonly speedLinesEl: HTMLDivElement;
   private readonly hitFlashEl: HTMLDivElement;
-  private readonly audioControlsEl: HTMLDivElement;
-  private readonly muteBtnEl: HTMLButtonElement;
-  private readonly volSliderEl: HTMLInputElement;
-  private readonly motionBtnEl: HTMLButtonElement;
 
   private readonly skillWidgetEl: HTMLDivElement;
   private readonly skillRingCircleEl: SVGCircleElement;
-  private readonly skillCenterTextEl: HTMLElement;
+  private readonly skillIconWrapEl: HTMLDivElement;
+  private readonly skillTimerBadgeEl: HTMLElement;
   private readonly skillNameEl: HTMLElement;
   private readonly skillSubEl: HTMLElement;
 
@@ -64,10 +76,13 @@ export class RaceHud {
   private readonly resultsBodyEl: HTMLElement;
   private readonly restartBtnEl: HTMLButtonElement;
   private readonly changeRacerBtnEl: HTMLButtonElement;
+  private readonly exitTitleBtnEl: HTMLButtonElement;
 
+  private hudVisible = false;
   private lastPhase = '';
   private lastRank = -1;
   private lastLap = -1;
+  private lastSkillId: SkillId | '' = '';
   private lastRespawnCount = 0;
   private lastBannerText = '';
   private lastStandingsSig = '';
@@ -77,152 +92,247 @@ export class RaceHud {
   private alertTimer = 0;
   private alertText = '';
   private alertKind = 'info';
+  private muteToastTimer = 0;
   private hitFlashTimer = 0;
   private reducedMotion = false;
+  private rankPopTimeout = 0;
+
+  private netRole: NetRole = 'offline';
+  private humanCount = 1;
 
   constructor(
     container: HTMLElement,
     track: TrackData,
     onRestart: () => void,
     onChangeRacer: () => void,
-    onToggleMute: () => void,
-    onVolumeChange: (v: number) => void,
-    onToggleReducedMotion: () => void,
+    onExitToTitle: () => void,
   ) {
     this.track = track;
     this.computeMinimapBounds(track);
 
-    // Top-right race panel
-    this.panelEl = document.createElement('div');
-    this.panelEl.id = 'race-panel';
-    this.panelEl.innerHTML = `
-      <div class="race-top-row">
-        <div class="race-rank"><span id="race-rank-val">1ST</span><span class="race-rank-total"> / 4</span></div>
-        <div class="race-meta">
-          <div class="race-lap" id="race-lap-val">LAP 1 / ${TOTAL_LAPS}</div>
-          <div class="race-time" id="race-time-val">00:00.00</div>
+    this.hudLayerEl = document.createElement('div');
+    this.hudLayerEl.id = 'race-hud-layer';
+    this.hudLayerEl.style.display = 'none';
+    container.appendChild(this.hudLayerEl);
+
+    // Top-left: Checkered Lap + Timer + Network Pill
+    this.topLeftEl = document.createElement('div');
+    this.topLeftEl.id = 'hud-top-left';
+    this.topLeftEl.innerHTML = `
+      <div class="lap-timer-plate">
+        <div class="plate-checker" aria-hidden="true"></div>
+        <div class="lap-timer-inner">
+          <div class="hud-lap-block">
+            <span class="hud-micro-label">LAP</span>
+            <span class="hud-lap-val" id="race-lap-val">1 / ${TOTAL_LAPS}</span>
+          </div>
+          <div class="hud-divider" aria-hidden="true"></div>
+          <div class="hud-time-block">
+            <span class="hud-micro-label">TIME</span>
+            <span class="hud-time-val" id="race-time-val">00:00.00</span>
+          </div>
+        </div>
+      </div>
+      <div id="net-pill" data-role="offline"><span>SOLO GRAND PRIX</span></div>
+    `;
+    this.hudLayerEl.appendChild(this.topLeftEl);
+
+    // Top-right: Oversized Metallic Skewed Position Badge + Standings Strip
+    this.topRightEl = document.createElement('div');
+    this.topRightEl.id = 'hud-top-right';
+    this.topRightEl.innerHTML = `
+      <div class="position-badge" id="position-badge" data-rank="1">
+        <div class="position-badge-inner">
+          <span class="position-val" id="race-rank-val">1ST</span>
+          <span class="position-denom">/ 4</span>
         </div>
       </div>
       <div class="race-standings" id="race-standings"></div>
     `;
-    container.appendChild(this.panelEl);
+    this.hudLayerEl.appendChild(this.topRightEl);
 
-    // Bottom-left Minimap + Skill Cooldown Ring stack
+    // Bottom-left: Minimap + Angled Skill Module
     const bottomLeft = document.createElement('div');
     bottomLeft.id = 'bottom-left-hud';
-    container.appendChild(bottomLeft);
+    this.hudLayerEl.appendChild(bottomLeft);
 
+    const minimapFrame = document.createElement('div');
+    minimapFrame.className = 'minimap-frame';
     this.minimapCanvas = document.createElement('canvas');
     this.minimapCanvas.id = 'race-minimap';
     this.minimapCanvas.width = MINIMAP_SIZE;
     this.minimapCanvas.height = MINIMAP_SIZE;
-    bottomLeft.appendChild(this.minimapCanvas);
+    minimapFrame.appendChild(this.minimapCanvas);
+    bottomLeft.appendChild(minimapFrame);
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
 
     this.skillWidgetEl = document.createElement('div');
     this.skillWidgetEl.id = 'skill-widget';
     this.skillWidgetEl.innerHTML = `
-      <div class="skill-ring-wrap">
-        <svg class="skill-ring-svg" width="60" height="60" viewBox="0 0 60 60">
-          <circle class="skill-ring-bg" cx="30" cy="30" r="${RING_RADIUS}" />
-          <circle class="skill-ring-fg" id="skill-ring-fg" cx="30" cy="30" r="${RING_RADIUS}"
-            stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
-            stroke-dashoffset="0" />
-        </svg>
-        <div class="skill-center-text" id="skill-center-text">READY</div>
-      </div>
-      <div class="skill-info">
-        <div class="skill-name" id="skill-name">Turbo Dash</div>
-        <div class="skill-sub" id="skill-sub">[SHIFT / E] CAST</div>
+      <div class="skill-widget-inner">
+        <div class="skill-ring-wrap">
+          <svg class="skill-ring-svg" width="58" height="58" viewBox="0 0 58 58">
+            <circle class="skill-ring-bg" cx="29" cy="29" r="${RING_RADIUS}" />
+            <circle class="skill-ring-fg" id="skill-ring-fg" cx="29" cy="29" r="${RING_RADIUS}"
+              stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
+              stroke-dashoffset="0" />
+          </svg>
+          <div class="skill-icon-center" id="skill-icon-center"></div>
+          <div class="skill-timer-badge" id="skill-timer-badge">RDY</div>
+        </div>
+        <div class="skill-info">
+          <div class="skill-name" id="skill-name">TURBO DASH</div>
+          <div class="skill-sub" id="skill-sub"><kbd>SHIFT</kbd> / <kbd>E</kbd> READY!</div>
+        </div>
       </div>
     `;
     bottomLeft.appendChild(this.skillWidgetEl);
+
+    // Bottom-right: Arcade Semicircular Speedometer + Boost Bar + Drift Pips
+    this.speedoEl = document.createElement('div');
+    this.speedoEl.id = 'hud-speedo';
+    this.speedoEl.innerHTML = `
+      <div class="speedo-plate">
+        <svg class="speedo-arc-svg" viewBox="0 0 140 80" width="146" height="82" aria-hidden="true">
+          <path class="speedo-arc-bg" d="M 10 70 A 60 60 0 0 1 130 70" />
+          <path class="speedo-arc-fg" id="speedo-arc-fg" d="M 10 70 A 60 60 0 0 1 130 70"
+            stroke-dasharray="${SPEED_ARC_LENGTH.toFixed(1)}"
+            stroke-dashoffset="${SPEED_ARC_LENGTH.toFixed(1)}" />
+        </svg>
+        <div class="speedo-readout">
+          <span class="speedo-num" id="speedo-num">0</span>
+          <span class="speedo-unit">KM/H</span>
+        </div>
+        <div class="speedo-boost-bar">
+          <div class="speedo-boost-fill" id="speedo-boost-fill"></div>
+        </div>
+        <div class="speedo-bottom-row">
+          <div class="drift-pips" aria-label="Drift Charge Tiers">
+            <span class="drift-pip is-t1" data-tier="1"></span>
+            <span class="drift-pip is-t2" data-tier="2"></span>
+            <span class="drift-pip is-t3" data-tier="3"></span>
+          </div>
+          <span class="speedo-state" id="speedo-state">ON TRACK</span>
+        </div>
+      </div>
+    `;
+    this.hudLayerEl.appendChild(this.speedoEl);
 
     // Center countdown / lap banner
     this.bannerEl = document.createElement('div');
     this.bannerEl.id = 'race-banner';
     this.bannerEl.style.display = 'none';
-    container.appendChild(this.bannerEl);
+    this.hudLayerEl.appendChild(this.bannerEl);
 
     // Top-center Wrong-Way flashing warning banner
     this.wrongWayEl = document.createElement('div');
     this.wrongWayEl.id = 'wrong-way-banner';
-    this.wrongWayEl.textContent = '⟲ WRONG WAY!';
+    this.wrongWayEl.innerHTML = '<span>&#10226; WRONG WAY!</span>';
     this.wrongWayEl.style.display = 'none';
-    container.appendChild(this.wrongWayEl);
+    this.hudLayerEl.appendChild(this.wrongWayEl);
 
-    // Top-center skill event alert pill + net role status pill
-    this.netPillEl = document.createElement('div');
-    this.netPillEl.id = 'net-pill';
-    this.netPillEl.textContent = 'SOLO | OFFLINE';
-    container.appendChild(this.netPillEl);
-
+    // Top-center skill event alert pill
     this.alertPillEl = document.createElement('div');
     this.alertPillEl.id = 'skill-alert';
     this.alertPillEl.style.display = 'none';
-    container.appendChild(this.alertPillEl);
+    this.hudLayerEl.appendChild(this.alertPillEl);
+
+    // Tiny unobtrusive Mute Toast (lives on container so it works on any screen!)
+    this.muteToastEl = document.createElement('div');
+    this.muteToastEl.id = 'mute-toast';
+    this.muteToastEl.style.display = 'none';
+    container.appendChild(this.muteToastEl);
 
     // Speed-lines vignette & brief hit-flash overlays
     this.speedLinesEl = document.createElement('div');
     this.speedLinesEl.id = 'speed-lines';
-    container.appendChild(this.speedLinesEl);
+    this.hudLayerEl.appendChild(this.speedLinesEl);
 
     this.hitFlashEl = document.createElement('div');
     this.hitFlashEl.id = 'hit-flash';
-    container.appendChild(this.hitFlashEl);
-
-    // Compact Audio + Reduced Motion bar (top-left under Debug HUD or top-right)
-    this.audioControlsEl = document.createElement('div');
-    this.audioControlsEl.id = 'audio-controls';
-    this.audioControlsEl.innerHTML = `
-      <button type="button" class="ctrl-btn" id="hud-mute-btn" title="Mute [M]">SFX ON</button>
-      <input type="range" class="ctrl-slider" id="hud-vol-slider" min="0" max="100" value="70" aria-label="Volume" />
-      <button type="button" class="ctrl-btn" id="hud-motion-btn" title="Reduced Motion">MOTION: FULL</button>
-    `;
-    container.appendChild(this.audioControlsEl);
-
-    this.muteBtnEl = this.audioControlsEl.querySelector('#hud-mute-btn')!;
-    this.volSliderEl = this.audioControlsEl.querySelector('#hud-vol-slider')!;
-    this.motionBtnEl = this.audioControlsEl.querySelector('#hud-motion-btn')!;
-
-    this.muteBtnEl.addEventListener('click', onToggleMute);
-    this.volSliderEl.addEventListener('input', () => {
-      onVolumeChange(Number(this.volSliderEl.value) / 100);
-    });
-    this.motionBtnEl.addEventListener('click', onToggleReducedMotion);
+    this.hudLayerEl.appendChild(this.hitFlashEl);
 
     // Finish results modal
     this.resultsOverlayEl = document.createElement('div');
     this.resultsOverlayEl.id = 'race-results';
     this.resultsOverlayEl.style.display = 'none';
     this.resultsOverlayEl.innerHTML = `
-      <div class="results-card">
-        <div class="results-kicker">3-LAP GRAND PRIX COMPLETE</div>
-        <h2 class="results-title" id="results-title">FINISHED</h2>
+      <div class="arcade-sheet results-card">
+        <div class="sheet-checker" aria-hidden="true"></div>
+        <div class="results-sub">3-LAP GRAND PRIX FINISH</div>
+        <h2 class="results-title" id="results-title">1ST PLACE!</h2>
         <div class="results-table" id="results-body"></div>
         <div class="results-actions">
-          <button type="button" class="results-restart" id="results-restart">Race Again [R]</button>
-          <button type="button" class="results-change" id="results-change">Change Racer</button>
+          <button type="button" class="gp-hero-btn" id="results-restart"><span>RACE AGAIN <kbd>R</kbd></span></button>
+          <button type="button" class="gp-action-btn is-cyan" id="results-change"><span>CHANGE RACER</span></button>
+          <button type="button" class="gp-action-btn" id="results-exit"><span>TITLE SCREEN</span></button>
         </div>
       </div>
     `;
-    container.appendChild(this.resultsOverlayEl);
+    this.hudLayerEl.appendChild(this.resultsOverlayEl);
 
-    this.rankValueEl = this.panelEl.querySelector('#race-rank-val')!;
-    this.lapValueEl = this.panelEl.querySelector('#race-lap-val')!;
-    this.timeValueEl = this.panelEl.querySelector('#race-time-val')!;
-    this.standingsListEl = this.panelEl.querySelector('#race-standings')!;
+    this.lapValueEl = this.topLeftEl.querySelector('#race-lap-val')!;
+    this.timeValueEl = this.topLeftEl.querySelector('#race-time-val')!;
+    this.netPillEl = this.topLeftEl.querySelector('#net-pill')!;
+
+    this.rankBadgeEl = this.topRightEl.querySelector('#position-badge')!;
+    this.rankValueEl = this.topRightEl.querySelector('#race-rank-val')!;
+    this.standingsListEl = this.topRightEl.querySelector('#race-standings')!;
+
+    this.speedArcFgEl = this.speedoEl.querySelector('#speedo-arc-fg')!;
+    this.speedNumEl = this.speedoEl.querySelector('#speedo-num')!;
+    this.speedStateEl = this.speedoEl.querySelector('#speedo-state')!;
+    this.boostFillEl = this.speedoEl.querySelector('#speedo-boost-fill')!;
+    this.driftPipEls = Array.from(this.speedoEl.querySelectorAll<HTMLSpanElement>('.drift-pip'));
+
     this.skillRingCircleEl = this.skillWidgetEl.querySelector('#skill-ring-fg')!;
-    this.skillCenterTextEl = this.skillWidgetEl.querySelector('#skill-center-text')!;
+    this.skillIconWrapEl = this.skillWidgetEl.querySelector('#skill-icon-center')!;
+    this.skillTimerBadgeEl = this.skillWidgetEl.querySelector('#skill-timer-badge')!;
     this.skillNameEl = this.skillWidgetEl.querySelector('#skill-name')!;
     this.skillSubEl = this.skillWidgetEl.querySelector('#skill-sub')!;
+
     this.resultsTitleEl = this.resultsOverlayEl.querySelector('#results-title')!;
     this.resultsBodyEl = this.resultsOverlayEl.querySelector('#results-body')!;
     this.restartBtnEl = this.resultsOverlayEl.querySelector('#results-restart')!;
     this.changeRacerBtnEl = this.resultsOverlayEl.querySelector('#results-change')!;
+    this.exitTitleBtnEl = this.resultsOverlayEl.querySelector('#results-exit')!;
 
     this.restartBtnEl.addEventListener('click', onRestart);
     this.changeRacerBtnEl.addEventListener('click', onChangeRacer);
+    this.exitTitleBtnEl.addEventListener('click', onExitToTitle);
+  }
+
+  public setHudVisible(visible: boolean): void {
+    this.hudVisible = visible;
+    this.hudLayerEl.style.display = visible ? 'block' : 'none';
+  }
+
+  public isHudVisible(): boolean {
+    return this.hudVisible;
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+    if (enabled) {
+      this.speedLinesEl.style.opacity = '0';
+      this.hitFlashEl.style.opacity = '0';
+    }
+  }
+
+  public showMuteToast(muted: boolean): void {
+    this.muteToastTimer = 1.4;
+    this.muteToastEl.innerHTML = `${muted ? UI_ICONS.volumeMuted : UI_ICONS.volumeOn} <span>${muted ? 'AUDIO MUTED [M]' : 'AUDIO ON [M]'}</span>`;
+    this.muteToastEl.dataset.muted = muted ? '1' : '0';
+    this.muteToastEl.style.display = 'inline-flex';
+  }
+
+  public updateToast(dt: number): void {
+    if (this.muteToastTimer > 0) {
+      this.muteToastTimer = Math.max(0, this.muteToastTimer - dt);
+      if (this.muteToastTimer === 0) {
+        this.muteToastEl.style.display = 'none';
+      }
+    }
   }
 
   public setTrack(track: TrackData): void {
@@ -249,23 +359,6 @@ export class RaceHud {
       (MINIMAP_SIZE - spanX * this.mapScale) * 0.5 - minX * this.mapScale;
     this.mapOffsetZ =
       (MINIMAP_SIZE - spanZ * this.mapScale) * 0.5 - minZ * this.mapScale;
-  }
-
-  public syncAudioAndMotion(
-    muted: boolean,
-    volume: number,
-    reducedMotion: boolean,
-  ): void {
-    this.reducedMotion = reducedMotion;
-    this.muteBtnEl.textContent = muted ? 'MUTED [M]' : 'SFX ON [M]';
-    this.muteBtnEl.classList.toggle('is-muted', muted);
-    this.volSliderEl.value = String(Math.round(volume * 100));
-    this.motionBtnEl.textContent = reducedMotion ? 'MOTION: REDUCED' : 'MOTION: FULL';
-    this.motionBtnEl.classList.toggle('is-reduced', reducedMotion);
-    if (reducedMotion) {
-      this.speedLinesEl.style.opacity = '0';
-      this.hitFlashEl.style.opacity = '0';
-    }
   }
 
   public triggerHitFlash(): void {
@@ -307,26 +400,30 @@ export class RaceHud {
     }
   }
 
-  private netRole: NetRole = 'offline';
-  private humanCount = 1;
-
   public setNetworkStatus(role: NetRole, humanCount: number): void {
     this.netRole = role;
     this.humanCount = humanCount;
     if (role === 'offline') {
-      this.netPillEl.textContent = 'SOLO | OFFLINE';
+      this.netPillEl.innerHTML = '<span>SOLO GRAND PRIX</span>';
       this.netPillEl.dataset.role = 'offline';
     } else {
       const roleLabel = role === 'host' ? 'HOST' : 'GUEST';
-      this.netPillEl.textContent = `ONLINE (${humanCount}/4) | ${roleLabel}`;
+      this.netPillEl.innerHTML = `<span>ONLINE (${humanCount}/4) &bull; ${roleLabel}</span>`;
       this.netPillEl.dataset.role = role;
     }
+
     if (role === 'guest') {
       this.restartBtnEl.style.display = 'none';
-      this.changeRacerBtnEl.textContent = 'Leave to Menu';
+      this.changeRacerBtnEl.innerHTML = '<span>LEAVE TO MENU</span>';
+      this.exitTitleBtnEl.style.display = 'none';
+    } else if (role === 'host') {
+      this.restartBtnEl.style.display = 'inline-flex';
+      this.changeRacerBtnEl.innerHTML = '<span>BACK TO LOBBY</span>';
+      this.exitTitleBtnEl.style.display = 'none';
     } else {
-      this.restartBtnEl.style.display = 'inline-block';
-      this.changeRacerBtnEl.textContent = role === 'host' ? 'Back to Lobby' : 'Change Racer';
+      this.restartBtnEl.style.display = 'inline-flex';
+      this.changeRacerBtnEl.innerHTML = '<span>CHANGE RACER</span>';
+      this.exitTitleBtnEl.style.display = 'inline-flex';
     }
   }
 
@@ -358,7 +455,6 @@ export class RaceHud {
     const toMapX = (x: number) => x * this.mapScale + this.mapOffsetX;
     const toMapY = (z: number) => z * this.mapScale + this.mapOffsetZ;
 
-    // Track ribbon sorted by elevation so upper overpass cleanly masks lower underpass
     const samples = this.track.samples;
     const step = 2;
     const segCount = Math.floor(samples.length / step);
@@ -426,12 +522,10 @@ export class RaceHud {
         else ctx.lineTo(mx, my);
       }
 
-      // Dark outer casing stroke masks lower passages cleanly underneath Skybridge
       ctx.lineWidth = 8.5;
       ctx.strokeStyle = 'rgba(8, 12, 22, 0.94)';
       ctx.stroke();
 
-      // Inner track fill (tinted brighter with elevation on Orbital Tube)
       ctx.lineWidth = 4.5;
       if (isOrbital) {
         const r = Math.round(28 + run.avgYNorm * 68);
@@ -439,15 +533,14 @@ export class RaceHud {
         const b = Math.round(190 + run.avgYNorm * 65);
         ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.95)`;
       } else {
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
       }
       ctx.stroke();
     }
 
-    // Start/finish tick
     const start = samples[0];
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(
       toMapX(start.position.x - start.right.x * 8),
@@ -459,7 +552,6 @@ export class RaceHud {
     );
     ctx.stroke();
 
-    // Active Shock Mines (violet dots)
     for (const mine of state.skillWorld.mines) {
       ctx.fillStyle = '#c084fc';
       ctx.beginPath();
@@ -467,7 +559,6 @@ export class RaceHud {
       ctx.fill();
     }
 
-    // Active Homing Orbs (cyan dots)
     for (const orb of state.skillWorld.orbs) {
       ctx.fillStyle = '#00f5ff';
       ctx.beginPath();
@@ -475,7 +566,6 @@ export class RaceHud {
       ctx.fill();
     }
 
-    // 4 Racer dots (draw bots first, player last on top)
     const ordered = [...state.racers].sort((a) =>
       a.profile.id === state.playerId ? 1 : -1,
     );
@@ -486,19 +576,41 @@ export class RaceHud {
 
       ctx.fillStyle = hexToCss(r.profile.colorHex);
       ctx.beginPath();
-      ctx.arc(mx, my, isPlayer ? 5 : 3.8, 0, Math.PI * 2);
+      ctx.arc(mx, my, isPlayer ? 5.2 : 3.8, 0, Math.PI * 2);
       ctx.fill();
 
       if (isPlayer) {
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 2.0;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
       }
     }
   }
 
+  public handleResultsNavAction(action: UiNavAction): boolean {
+    if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+      return moveFocusInContainer(this.resultsOverlayEl, action);
+    }
+    if (action === 'confirm') {
+      const active = document.activeElement;
+      if (active instanceof HTMLButtonElement) {
+        active.click();
+      } else if (this.restartBtnEl.style.display !== 'none') {
+        this.restartBtnEl.click();
+      } else {
+        this.changeRacerBtnEl.click();
+      }
+      return true;
+    }
+    return false;
+  }
+
   public update(state: Readonly<RaceState>, dt: number): void {
+    this.updateToast(dt);
+    if (!this.hudVisible) return;
+
     const player = getPlayerEntry(state);
+    const kart = player.kart;
     const skillDef = SKILL_BY_RACER_ID[player.profile.id];
 
     if (this.hitFlashTimer > 0) {
@@ -511,36 +623,48 @@ export class RaceHud {
     }
 
     const boostTier =
-      !this.reducedMotion && state.phase === 'racing'
-        ? player.kart.dashTimer > 0
+      state.phase === 'racing'
+        ? kart.dashTimer > 0
           ? 'dash'
-          : player.kart.boostTimer > 0
-            ? player.kart.boostColorTier !== 'none'
-              ? player.kart.boostColorTier
-              : player.kart.onBoostPad
+          : kart.boostTimer > 0
+            ? kart.boostColorTier !== 'none'
+              ? kart.boostColorTier
+              : kart.onBoostPad
                 ? 'pad'
                 : 'blue'
             : 'none'
         : 'none';
-    this.speedLinesEl.dataset.boostTier = boostTier;
-    this.speedLinesEl.style.opacity =
-      boostTier === 'none'
-        ? '0'
-        : boostTier === 'dash'
-          ? '0.8'
-          : boostTier === 'purple'
-            ? '0.78'
-            : boostTier === 'orange'
-              ? '0.58'
-              : boostTier === 'pad'
-                ? '0.54'
-                : '0.4';
 
-    // Update rank badge only on change
+    const visualBoostTier = this.reducedMotion ? 'none' : boostTier;
+    this.speedLinesEl.dataset.boostTier = visualBoostTier;
+    this.speedLinesEl.style.opacity =
+      visualBoostTier === 'none'
+        ? '0'
+        : visualBoostTier === 'dash'
+          ? '0.78'
+          : visualBoostTier === 'purple'
+            ? '0.74'
+            : visualBoostTier === 'orange'
+              ? '0.55'
+              : visualBoostTier === 'pad'
+                ? '0.5'
+                : '0.36';
+
+    // Update oversized metallic Position badge with scale pulse on overtake
     if (player.rank !== this.lastRank) {
+      const improved = this.lastRank !== -1 && player.rank < this.lastRank;
       this.lastRank = player.rank;
       this.rankValueEl.textContent = formatOrdinal(player.rank);
-      this.rankValueEl.dataset.rank = String(player.rank);
+      this.rankBadgeEl.dataset.rank = String(player.rank);
+      if (!this.reducedMotion && improved) {
+        this.rankBadgeEl.classList.remove('is-pop');
+        void this.rankBadgeEl.offsetWidth;
+        this.rankBadgeEl.classList.add('is-pop');
+        window.clearTimeout(this.rankPopTimeout);
+        this.rankPopTimeout = window.setTimeout(() => {
+          this.rankBadgeEl.classList.remove('is-pop');
+        }, 380);
+      }
     }
 
     // Update lap & trigger brief lap banner
@@ -551,16 +675,91 @@ export class RaceHud {
         this.lapBannerTimer = 1.6;
       }
       this.lastLap = player.currentLap;
-      this.lapValueEl.textContent = `LAP ${Math.min(player.currentLap, TOTAL_LAPS)} / ${TOTAL_LAPS}`;
+      this.lapValueEl.textContent = `${Math.min(player.currentLap, TOTAL_LAPS)} / ${TOTAL_LAPS}`;
     }
 
     this.timeValueEl.textContent = formatRaceTime(state.raceElapsed);
 
-    // Skill Cooldown Ring
+    // Speedometer + Boost Bar + Drift Tier Pips
+    const kmh = Math.round(Math.abs(kart.speed) * 3.6);
+    this.speedNumEl.textContent = String(kmh);
+    const speedFrac = Math.min(1, Math.abs(kart.speed) / 56);
+    const arcOffset = SPEED_ARC_LENGTH * (1 - speedFrac);
+    this.speedArcFgEl.style.strokeDashoffset = arcOffset.toFixed(1);
+
+    this.speedoEl.dataset.boostTier = boostTier;
+    const boostPct =
+      kart.dashTimer > 0
+        ? Math.min(100, (kart.dashTimer / 1.6) * 100)
+        : kart.boostTimer > 0
+          ? Math.min(100, (kart.boostTimer / 1.75) * 100)
+          : Math.round(speedFrac * 72);
+    this.boostFillEl.style.width = `${boostPct.toFixed(1)}%`;
+
+    for (let t = 0; t < this.driftPipEls.length; t++) {
+      this.driftPipEls[t].classList.toggle('is-lit', kart.isDrifting && kart.driftTier >= t + 1);
+    }
+
+    if (kart.dashTimer > 0) {
+      this.speedStateEl.textContent = 'TURBO DASH!';
+      this.speedStateEl.style.color = '#ff453a';
+    } else if (kart.boostTimer > 0) {
+      this.speedStateEl.textContent =
+        boostTier === 'purple'
+          ? 'ULTRA BOOST'
+          : boostTier === 'orange'
+            ? 'SUPER BOOST'
+            : boostTier === 'pad'
+              ? 'PAD BOOST'
+              : 'MINI TURBO';
+      this.speedStateEl.style.color =
+        boostTier === 'purple'
+          ? '#e879f9'
+          : boostTier === 'orange'
+            ? '#fb923c'
+            : boostTier === 'pad'
+              ? '#00f5ff'
+              : '#38bdf8';
+    } else if (kart.isDrifting) {
+      this.speedStateEl.textContent =
+        kart.driftTier === 3
+          ? 'DRIFT T3'
+          : kart.driftTier === 2
+            ? 'DRIFT T2'
+            : kart.driftTier === 1
+              ? 'DRIFT T1'
+              : 'SLIDING';
+      this.speedStateEl.style.color =
+        kart.driftTier === 3
+          ? '#c084fc'
+          : kart.driftTier === 2
+            ? '#f97316'
+            : kart.driftTier === 1
+              ? '#38bdf8'
+              : '#f8fafc';
+    } else if (kart.wallHitTimer > 0) {
+      this.speedStateEl.textContent = 'WALL IMPACT';
+      this.speedStateEl.style.color = '#f87171';
+    } else if (kart.isOffRoad) {
+      this.speedStateEl.textContent = 'OFF-ROAD';
+      this.speedStateEl.style.color = '#86efac';
+    } else {
+      this.speedStateEl.textContent = 'ON TRACK';
+      this.speedStateEl.style.color = '#cbd5e1';
+    }
+
+    // Skill Cooldown Module
     if (skillDef) {
-      this.skillNameEl.textContent = skillDef.name;
-      const cd = player.kart.skillCooldown;
-      const isActive = player.kart.dashTimer > 0 || player.kart.shieldTimer > 0;
+      if (this.lastSkillId !== skillDef.id) {
+        this.lastSkillId = skillDef.id;
+        this.skillIconWrapEl.innerHTML = getSkillIconSvg(skillDef.id, 22);
+        this.skillIconWrapEl.style.color = skillDef.accentCss;
+        this.skillNameEl.textContent = skillDef.name.toUpperCase();
+        this.skillWidgetEl.style.setProperty('--skill-accent', skillDef.accentCss);
+      }
+
+      const cd = kart.skillCooldown;
+      const isActive = kart.dashTimer > 0 || kart.shieldTimer > 0;
       const ready = cd <= 0;
 
       this.skillWidgetEl.classList.toggle('is-ready', ready && !isActive);
@@ -572,25 +771,25 @@ export class RaceHud {
       this.skillRingCircleEl.style.strokeDashoffset = offset.toFixed(2);
 
       if (isActive) {
-        const activeRem = Math.max(player.kart.dashTimer, player.kart.shieldTimer);
-        this.skillCenterTextEl.textContent = `${activeRem.toFixed(1)}`;
-        this.skillSubEl.textContent = player.kart.dashTimer > 0 ? 'DASHING!' : 'SHIELD ON!';
+        const activeRem = Math.max(kart.dashTimer, kart.shieldTimer);
+        this.skillTimerBadgeEl.textContent = `${activeRem.toFixed(1)}S`;
+        this.skillSubEl.textContent = kart.dashTimer > 0 ? 'DASH ACTIVE!' : 'SHIELD ACTIVE!';
       } else if (ready) {
-        this.skillCenterTextEl.textContent = 'RDY';
-        this.skillSubEl.textContent = '[SHIFT / E] CAST';
+        this.skillTimerBadgeEl.textContent = 'READY';
+        this.skillSubEl.innerHTML = '<kbd>SHIFT</kbd> / <kbd>E</kbd> READY!';
       } else {
-        this.skillCenterTextEl.textContent = `${cd.toFixed(1)}`;
-        this.skillSubEl.textContent = 'RECHARGING';
+        this.skillTimerBadgeEl.textContent = `${cd.toFixed(1)}S`;
+        this.skillSubEl.textContent = 'RECHARGING...';
       }
     }
 
     // Wrong-way warning & auto-respawn callout
-    if (player.kart.wrongWayRespawnCount > this.lastRespawnCount) {
+    if (kart.wrongWayRespawnCount > this.lastRespawnCount) {
       this.pushAlert('WRONG WAY — RETURNED TO TRACK', 'warn', 1.9);
     }
-    this.lastRespawnCount = player.kart.wrongWayRespawnCount;
+    this.lastRespawnCount = kart.wrongWayRespawnCount;
 
-    const showWrongWay = state.phase === 'racing' && player.kart.isWrongWay;
+    const showWrongWay = state.phase === 'racing' && kart.isWrongWay;
     this.wrongWayEl.style.display = showWrongWay ? 'block' : 'none';
     this.wrongWayEl.classList.toggle('is-reduced-motion', this.reducedMotion);
 
@@ -622,7 +821,7 @@ export class RaceHud {
     // Minimap update
     this.drawMinimap(state);
 
-    // Standings mini-list
+    // Standings strip
     const sorted = [...state.racers].sort((a, b) => a.rank - b.rank);
     const standingsSig = sorted
       .map((r) => `${r.profile.id}:${r.rank}:${r.currentLap}:${r.finished ? 1 : 0}`)
@@ -634,7 +833,7 @@ export class RaceHud {
           const isYou = r.profile.id === state.playerId;
           const lapText = r.finished ? 'FIN' : `L${r.currentLap}`;
           return `
-            <div class="standing-row ${isYou ? 'is-you' : ''}">
+            <div class="standing-row ${isYou ? 'is-you' : ''}" style="--row-accent:${hexToCss(r.profile.colorHex)}">
               <span class="standing-rank">${r.rank}</span>
               <span class="standing-dot" style="background:${hexToCss(r.profile.colorHex)}"></span>
               <span class="standing-name">${r.displayName}${isYou ? ' (YOU)' : ''}</span>
@@ -684,7 +883,12 @@ export class RaceHud {
           player.rank === 1
             ? '1ST PLACE — VICTORY!'
             : `${formatOrdinal(player.rank)} PLACE`;
-        this.restartBtnEl.focus();
+        this.resultsTitleEl.dataset.rank = String(player.rank);
+        if (this.restartBtnEl.style.display !== 'none') {
+          this.restartBtnEl.focus();
+        } else {
+          this.changeRacerBtnEl.focus();
+        }
       } else {
         this.resultsOverlayEl.style.display = 'none';
       }
@@ -703,7 +907,7 @@ export class RaceHud {
               r.finishTime !== null ? formatRaceTime(r.finishTime) : 'RACING...';
             const tag = isYou ? ' (YOU)' : r.isBot ? '' : ' (ONLINE)';
             return `
-              <div class="result-row ${isYou ? 'is-you' : ''}">
+              <div class="result-row ${isYou ? 'is-you' : ''}" data-rank="${r.rank}">
                 <span class="result-rank">${formatOrdinal(r.rank)}</span>
                 <span class="standing-dot" style="background:${hexToCss(r.profile.colorHex)}"></span>
                 <span class="result-name">${r.displayName}${tag}</span>
@@ -719,15 +923,8 @@ export class RaceHud {
   }
 
   public dispose(): void {
-    this.panelEl.remove();
-    this.minimapCanvas.parentElement?.remove();
-    this.netPillEl.remove();
-    this.bannerEl.remove();
-    this.wrongWayEl.remove();
-    this.alertPillEl.remove();
-    this.speedLinesEl.remove();
-    this.hitFlashEl.remove();
-    this.audioControlsEl.remove();
-    this.resultsOverlayEl.remove();
+    window.clearTimeout(this.rankPopTimeout);
+    this.hudLayerEl.remove();
+    this.muteToastEl.remove();
   }
 }

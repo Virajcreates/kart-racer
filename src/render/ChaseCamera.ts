@@ -33,10 +33,16 @@ export class ChaseCamera {
   private trauma = 0;
   private shakeClock = 0;
   private reducedMotion = false;
+  private shakeStrength = 1.0;
 
   public setReducedMotion(enabled: boolean): void {
     this.reducedMotion = enabled;
     if (enabled) this.trauma = 0;
+  }
+
+  public setShakeStrength(strength: number): void {
+    this.shakeStrength = Math.max(0, Math.min(1, strength));
+    if (this.shakeStrength <= 0.001) this.trauma = 0;
   }
 
   constructor(camera: THREE.PerspectiveCamera, options: ChaseCameraOptions = {}) {
@@ -135,7 +141,7 @@ export class ChaseCamera {
     if (this.trauma > 0) {
       this.trauma = Math.max(0, this.trauma - 1.5 * dt);
       this.shakeClock += dt * 32;
-      const shake = this.trauma * this.trauma;
+      const shake = this.trauma * this.trauma * this.shakeStrength;
       this.camera.position.x += 0.45 * shake * Math.sin(this.shakeClock * 1.7);
       this.camera.position.y += 0.3 * shake * Math.sin(this.shakeClock * 2.3);
       this.camera.rotation.z += 0.03 * shake * Math.sin(this.shakeClock * 1.1);

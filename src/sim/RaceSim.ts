@@ -359,7 +359,7 @@ function checkCheckpointAdvance(
   }
 }
 
-function resolveKartCollisions(racers: readonly RacerEntry[]): void {
+export function resolveKartCollisions(racers: readonly RacerEntry[]): void {
   const minDist = KART_COLLISION_RADIUS * 2;
   const minDistSq = minDist * minDist;
   const dashMult = SKILLS_BY_ID.turbo_dash.dashBumpMultiplier ?? 1.85;

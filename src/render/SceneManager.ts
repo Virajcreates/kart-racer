@@ -26,6 +26,7 @@ export class SceneManager {
   };
   private frameCallback: ((dt: number, elapsed: number) => void) | null = null;
   private elapsedSeconds = 0;
+  private pixelRatioCap = 1.5;
 
   constructor(options: SceneManagerOptions) {
     const { container } = options;
@@ -133,6 +134,7 @@ export class SceneManager {
       const height = Math.max(1, window.innerHeight);
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.pixelRatioCap));
       this.renderer.setSize(width, height);
     };
     window.addEventListener('resize', this.resizeHandler);
@@ -281,6 +283,19 @@ export class SceneManager {
     this.sunLight.target.position.set(x, y, z);
     this.sunLight.position.set(x + 45, y + 70, z + 35);
     this.sunLight.target.updateMatrixWorld();
+  }
+
+  public setResolutionScale(cap: number): void {
+    // 4GB VRAM guardrail: never exceed 1.5x pixel ratio
+    this.pixelRatioCap = Math.max(1.0, Math.min(1.5, cap));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.pixelRatioCap));
+    this.renderer.setSize(window.innerWidth, Math.max(1, window.innerHeight));
+  }
+
+  public setShadowsEnabled(enabled: boolean): void {
+    this.renderer.shadowMap.enabled = enabled;
+    this.sunLight.castShadow = enabled;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   public start(onFrame: (dt: number, elapsed: number) => void): void {

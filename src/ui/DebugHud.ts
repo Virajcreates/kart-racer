@@ -15,9 +15,6 @@ const TIER_LABELS = ['NONE', 'BLUE (T1)', 'ORANGE (T2)', 'PURPLE (T3)'] as const
 
 export class DebugHud {
   private readonly root: HTMLDivElement;
-  private readonly speedPill: HTMLDivElement;
-  private readonly speedValueEl: HTMLElement;
-  private readonly driftStatusEl: HTMLElement;
 
   private readonly fpsEl: HTMLElement;
   private readonly callsEl: HTMLElement;
@@ -33,7 +30,7 @@ export class DebugHud {
   private readonly trackEl: HTMLElement;
   private readonly keyHandler: (e: KeyboardEvent) => void;
 
-  private visible = true;
+  private visible = false;
   private smoothedFps = 60;
   private accumTime = 0;
   private accumFrames = 0;
@@ -41,10 +38,11 @@ export class DebugHud {
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
     this.root.id = 'debug-hud';
+    this.root.style.display = 'none';
     this.root.innerHTML = `
       <div class="hud-header">
-        <span>PHASE 5 DEBUG HUD</span>
-        <span class="hud-hint">[F1] Toggle</span>
+        <span>TELEMETRY DEBUG</span>
+        <span class="hud-hint">[F1] Hide</span>
       </div>
       <div class="hud-row"><span>FPS</span><span id="hud-fps">--</span></div>
       <div class="hud-row"><span>Draw Calls</span><span id="hud-calls">--</span></div>
@@ -62,14 +60,6 @@ export class DebugHud {
     `;
     container.appendChild(this.root);
 
-    this.speedPill = document.createElement('div');
-    this.speedPill.id = 'speed-pill';
-    this.speedPill.innerHTML = `
-      <div class="speed-number"><span id="pill-speed">0</span> <span class="speed-unit">KM/H</span></div>
-      <div class="speed-meta" id="pill-meta">READY</div>
-    `;
-    container.appendChild(this.speedPill);
-
     this.fpsEl = this.root.querySelector('#hud-fps')!;
     this.callsEl = this.root.querySelector('#hud-calls')!;
     this.trisEl = this.root.querySelector('#hud-tris')!;
@@ -82,8 +72,6 @@ export class DebugHud {
     this.netEl = this.root.querySelector('#hud-net')!;
     this.inputEl = this.root.querySelector('#hud-input')!;
     this.trackEl = this.root.querySelector('#hud-track')!;
-    this.speedValueEl = this.speedPill.querySelector('#pill-speed')!;
-    this.driftStatusEl = this.speedPill.querySelector('#pill-meta')!;
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (e.key === 'F1') {
@@ -113,37 +101,11 @@ export class DebugHud {
       this.accumFrames = 0;
     }
 
+    if (!this.visible) return;
+
     const player = getPlayerEntry(snapshot.race);
     const kart = player.kart;
     const kmh = Math.round(Math.abs(kart.speed) * 3.6);
-    this.speedValueEl.textContent = `${kmh}`;
-
-    if (kart.boostTimer > 0) {
-      this.driftStatusEl.textContent = `BOOST ${kart.boostTimer.toFixed(1)}s`;
-      this.driftStatusEl.style.color = '#fbbf24';
-    } else if (kart.isDrifting) {
-      this.driftStatusEl.textContent = `DRIFT ${TIER_LABELS[kart.driftTier]}`;
-      this.driftStatusEl.style.color =
-        kart.driftTier === 3
-          ? '#c084fc'
-          : kart.driftTier === 2
-            ? '#fb923c'
-            : kart.driftTier === 1
-              ? '#38bdf8'
-              : '#e6edf3';
-    } else if (kart.wallHitTimer > 0) {
-      this.driftStatusEl.textContent = 'WALL SCRAPE';
-      this.driftStatusEl.style.color = '#f87171';
-    } else if (kart.isOffRoad) {
-      this.driftStatusEl.textContent = 'OFF-ROAD';
-      this.driftStatusEl.style.color = '#86efac';
-    } else {
-      this.driftStatusEl.textContent = 'ON TRACK';
-      this.driftStatusEl.style.color = '#8b949e';
-    }
-
-    if (!this.visible) return;
-
     const { calls, triangles } = snapshot.renderer.info.render;
     const p = kart.pose.position;
     const q = kart.trackQuery;
@@ -175,6 +137,5 @@ export class DebugHud {
   public dispose(): void {
     window.removeEventListener('keydown', this.keyHandler);
     this.root.remove();
-    this.speedPill.remove();
   }
 }

@@ -2,16 +2,21 @@ const AUDIO_STORAGE_KEY = 'kart-racer-audio-v1';
 
 export interface AudioSettings {
   muted: boolean;
-  volume: number; // 0..1
+  volume: number; // 0..1 master volume
+  engineVolume: number; // 0..1
+  sfxVolume: number; // 0..1
 }
 
 type AudioListener = (settings: AudioSettings) => void;
+type UnlockListener = (unlocked: boolean) => void;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private sfxBus: GainNode | null = null;
+  private uiBus: GainNode | null = null;
+  private engineBus: GainNode | null = null;
 
   private engineOscMain: OscillatorNode | null = null;
   private engineOscSub: OscillatorNode | null = null;
@@ -25,19 +30,29 @@ export class AudioEngine {
 
   private settings: AudioSettings;
   private readonly listeners = new Set<AudioListener>();
+  private readonly unlockListeners = new Set<UnlockListener>();
+  private unlocked = false;
   private lastOrbWarnMs = 0;
   private lastWrongWayWarnMs = 0;
+  private lastUiHoverMs = 0;
 
   private readonly unlockHandler: () => void;
   private readonly keyMuteHandler: (e: KeyboardEvent) => void;
 
-  constructor() {
-    this.settings = this.loadSettings();
+  constructor(initial?: Partial<AudioSettings>) {
+    this.settings = {
+      ...this.loadSettings(),
+      ...initial,
+    };
 
     this.unlockHandler = () => {
       this.ensureInitialized();
       if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx.resume().then(() => {
+          this.checkUnlocked();
+        });
+      } else {
+        this.checkUnlocked();
       }
     };
 
@@ -58,6 +73,28 @@ export class AudioEngine {
     window.addEventListener('keydown', this.keyMuteHandler);
   }
 
+  private checkUnlocked(): void {
+    const isNow = Boolean(this.ctx && this.ctx.state === 'running');
+    if (isNow !== this.unlocked) {
+      this.unlocked = isNow;
+      for (const cb of this.unlockListeners) {
+        cb(isNow);
+      }
+    }
+  }
+
+  public isUnlocked(): boolean {
+    return this.unlocked;
+  }
+
+  public subscribeUnlock(cb: UnlockListener): () => void {
+    this.unlockListeners.add(cb);
+    cb(this.unlocked);
+    return () => {
+      this.unlockListeners.delete(cb);
+    };
+  }
+
   private loadSettings(): AudioSettings {
     try {
       const raw = localStorage.getItem(AUDIO_STORAGE_KEY);
@@ -68,13 +105,21 @@ export class AudioEngine {
           volume:
             typeof parsed.volume === 'number'
               ? Math.max(0, Math.min(1, parsed.volume))
+              : 0.75,
+          engineVolume:
+            typeof parsed.engineVolume === 'number'
+              ? Math.max(0, Math.min(1, parsed.engineVolume))
               : 0.7,
+          sfxVolume:
+            typeof parsed.sfxVolume === 'number'
+              ? Math.max(0, Math.min(1, parsed.sfxVolume))
+              : 0.85,
         };
       }
     } catch {
       // Ignore storage read issues
     }
-    return { muted: false, volume: 0.7 };
+    return { muted: false, volume: 0.75, engineVolume: 0.7, sfxVolume: 0.85 };
   }
 
   private saveSettings(): void {
@@ -104,16 +149,37 @@ export class AudioEngine {
     return { ...this.settings };
   }
 
+  public applySettings(next: Partial<AudioSettings>): void {
+    this.settings = {
+      muted: next.muted !== undefined ? next.muted : this.settings.muted,
+      volume:
+        next.volume !== undefined
+          ? Math.max(0, Math.min(1, next.volume))
+          : this.settings.volume,
+      engineVolume:
+        next.engineVolume !== undefined
+          ? Math.max(0, Math.min(1, next.engineVolume))
+          : this.settings.engineVolume,
+      sfxVolume:
+        next.sfxVolume !== undefined
+          ? Math.max(0, Math.min(1, next.sfxVolume))
+          : this.settings.sfxVolume,
+    };
+    this.applyBusGains();
+    this.saveSettings();
+    this.notify();
+  }
+
   public toggleMute(): void {
     this.settings = { ...this.settings, muted: !this.settings.muted };
-    this.applyMasterGain();
+    this.applyBusGains();
     this.saveSettings();
     this.notify();
   }
 
   public setMuted(muted: boolean): void {
     this.settings = { ...this.settings, muted };
-    this.applyMasterGain();
+    this.applyBusGains();
     this.saveSettings();
     this.notify();
   }
@@ -121,25 +187,38 @@ export class AudioEngine {
   public setVolume(volume: number): void {
     const clamped = Math.max(0, Math.min(1, volume));
     this.settings = {
-      muted: clamped <= 0 ? true : this.settings.muted && clamped === 0,
+      ...this.settings,
+      muted: clamped <= 0 ? true : false,
       volume: clamped,
     };
-    if (clamped > 0 && this.settings.muted) {
-      // Unmute automatically if user drags volume up from 0
-      this.settings.muted = false;
-    }
-    this.applyMasterGain();
+    this.applyBusGains();
     this.saveSettings();
     this.notify();
   }
 
-  private applyMasterGain(): void {
+  private applyBusGains(): void {
     if (!this.ctx || !this.masterGain) return;
-    // Square slider value for perceptual loudness curve
-    const effective = this.settings.muted
+    const now = this.ctx.currentTime;
+    // Square slider values for perceptual dB loudness curve
+    const masterEffective = this.settings.muted
       ? 0
       : this.settings.volume * this.settings.volume;
-    this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.02);
+    this.masterGain.gain.setTargetAtTime(masterEffective, now, 0.02);
+
+    if (this.engineBus) {
+      const eng = 0.24 * (this.settings.engineVolume * this.settings.engineVolume);
+      this.engineBus.gain.setTargetAtTime(eng, now, 0.025);
+    }
+    if (this.sfxBus) {
+      const sfx = 0.78 * (this.settings.sfxVolume * this.settings.sfxVolume);
+      this.sfxBus.gain.setTargetAtTime(sfx, now, 0.025);
+    }
+    if (this.uiBus) {
+      // UI bus scales off SFX volume with a generous floor so UI clicks stay audible
+      const sfxSq = this.settings.sfxVolume * this.settings.sfxVolume;
+      const ui = 0.62 * Math.max(0.18, sfxSq);
+      this.uiBus.gain.setTargetAtTime(ui, now, 0.025);
+    }
   }
 
   private ensureInitialized(): void {
@@ -152,8 +231,11 @@ export class AudioEngine {
 
     const ctx = new AudioCtx();
     this.ctx = ctx;
+    ctx.addEventListener('statechange', () => {
+      this.checkUnlocked();
+    });
 
-    // Master <- Limiter Compressor <- [EngineBus, SfxBus]
+    // Master <- Limiter Compressor <- [EngineBus, SfxBus, UiBus]
     const master = ctx.createGain();
     master.connect(ctx.destination);
     this.masterGain = master;
@@ -172,9 +254,15 @@ export class AudioEngine {
     sfx.connect(comp);
     this.sfxBus = sfx;
 
+    const ui = ctx.createGain();
+    ui.gain.value = 0.62;
+    ui.connect(comp);
+    this.uiBus = ui;
+
     const engBus = ctx.createGain();
     engBus.gain.value = 0.24;
     engBus.connect(comp);
+    this.engineBus = engBus;
 
     // Continuous kart engine synthesizer
     const filter = ctx.createBiquadFilter();
@@ -236,7 +324,15 @@ export class AudioEngine {
     this.skidFilter = skidFilter;
     this.skidGain = skidGain;
 
-    this.applyMasterGain();
+    this.applyBusGains();
+    this.checkUnlocked();
+  }
+
+  public silenceContinuous(): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.engineGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.skidGain?.gain.setTargetAtTime(0, now, 0.04);
   }
 
   public updateContinuous(params: {
@@ -282,19 +378,21 @@ export class AudioEngine {
     this.skidGain?.gain.setTargetAtTime(skidLevel, now, 0.04);
   }
 
-  private playTone(
+  private playToneOnBus(
+    bus: GainNode | null,
     freqStart: number,
     freqEnd: number,
     duration: number,
     type: OscillatorType,
     gainPeak: number,
     delaySec = 0,
+    jitter = 0.03,
   ): void {
-    if (!this.ctx || !this.sfxBus || this.ctx.state !== 'running') return;
+    if (!this.ctx || !bus || this.ctx.state !== 'running') return;
     const t0 = this.ctx.currentTime + delaySec;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    const pitchJitter = 0.97 + Math.random() * 0.06;
+    const pitchJitter = 1 - jitter + Math.random() * jitter * 2;
 
     osc.type = type;
     osc.frequency.setValueAtTime(freqStart * pitchJitter, t0);
@@ -306,13 +404,24 @@ export class AudioEngine {
     }
 
     gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.012);
+    gain.gain.linearRampToValueAtTime(gainPeak, t0 + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
 
     osc.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(bus);
     osc.start(t0);
     osc.stop(t0 + duration + 0.02);
+  }
+
+  private playTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType,
+    gainPeak: number,
+    delaySec = 0,
+  ): void {
+    this.playToneOnBus(this.sfxBus, freqStart, freqEnd, duration, type, gainPeak, delaySec, 0.03);
   }
 
   private playNoiseBurst(
@@ -353,6 +462,30 @@ export class AudioEngine {
     src.start(t0);
     src.stop(t0 + duration + 0.02);
   }
+
+  // --- Tactile Arcade UI SFX ---
+
+  public playUiHover(): void {
+    const now = performance.now();
+    if (now - this.lastUiHoverMs < 40) return;
+    this.lastUiHoverMs = now;
+    this.playToneOnBus(this.uiBus, 740, 980, 0.045, 'triangle', 0.14, 0, 0.04);
+  }
+
+  public playUiConfirm(): void {
+    this.playToneOnBus(this.uiBus, 587.33, 659.25, 0.08, 'triangle', 0.24, 0, 0.01);
+    this.playToneOnBus(this.uiBus, 880, 1174.66, 0.16, 'triangle', 0.28, 0.055, 0.01);
+  }
+
+  public playUiCancel(): void {
+    this.playToneOnBus(this.uiBus, 440, 240, 0.1, 'triangle', 0.2, 0, 0.015);
+  }
+
+  public playUiToggle(): void {
+    this.playToneOnBus(this.uiBus, 520, 780, 0.055, 'sine', 0.18, 0, 0.02);
+  }
+
+  // --- Gameplay & Race SFX ---
 
   public playDriftTierChime(tier: 1 | 2 | 3): void {
     const freq = tier === 1 ? 523.25 : tier === 2 ? 659.25 : 880;
