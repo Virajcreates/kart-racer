@@ -1,11 +1,15 @@
 import {
   DEFAULT_VEHICLE_TUNING,
+  WRONG_WAY_RECOVERY_LOCK,
+  WRONG_WAY_RESPAWN_DIST,
+  WRONG_WAY_WARNING_DIST,
   type VehicleTuning,
 } from '../config/vehicleTuning.ts';
 import {
   addVec3,
   dotVec3,
   getStartGridTransform,
+  getTrackPointAtT,
   queryBoostPad,
   queryClosestTrackPoint,
   queryEnergyPad,
@@ -67,6 +71,12 @@ export interface KartState {
   spinoutTimer: number;
   spinoutVisualAngle: number;
   knockbackTimer: number;
+  lastValidT: number;
+  lastValidLateral: number;
+  wrongWayDist: number;
+  isWrongWay: boolean;
+  wrongWayRespawnCount: number;
+  wrongWayRecoveryLockTimer: number;
   trackQuery: ClosestTrackQuery;
 }
 
@@ -130,6 +140,8 @@ export function createKartState(
   const yaw = yawFromForwardXZ(grid.forward);
   const query = queryClosestTrackPoint(track, grid.position);
   const roadPitch = Math.asin(clamp(query.tangent.y, -0.5, 0.5));
+  const safeHalfW = Math.max(0.5, query.roadWidth * 0.5 - 3.0);
+  const initialSafeLat = clamp(query.lateralOffset, -safeHalfW, safeHalfW);
 
   const initialPose: KartPose = {
     position: { ...grid.position },
@@ -170,6 +182,12 @@ export function createKartState(
     spinoutTimer: 0,
     spinoutVisualAngle: 0,
     knockbackTimer: 0,
+    lastValidT: query.t,
+    lastValidLateral: initialSafeLat,
+    wrongWayDist: 0,
+    isWrongWay: false,
+    wrongWayRespawnCount: 0,
+    wrongWayRecoveryLockTimer: 0,
     trackQuery: query,
   };
 }
@@ -208,6 +226,12 @@ export function resetKartToGrid(
   state.spinoutTimer = 0;
   state.spinoutVisualAngle = 0;
   state.knockbackTimer = 0;
+  state.lastValidT = fresh.lastValidT;
+  state.lastValidLateral = fresh.lastValidLateral;
+  state.wrongWayDist = 0;
+  state.isWrongWay = false;
+  state.wrongWayRespawnCount = 0;
+  state.wrongWayRecoveryLockTimer = 0;
   state.trackQuery = fresh.trackQuery;
 }
 
@@ -224,9 +248,11 @@ export function stepKart(
   track: TrackData,
   dt: number,
   tuning: VehicleTuning = DEFAULT_VEHICLE_TUNING,
+  trackWrongWay = true,
 ): void {
   // Snapshot pose before advancing so render can interpolate cleanly
   state.prevPose = clonePose(state.pose);
+  const prevTrackT = state.trackQuery.t;
 
   state.energyPadHitThisTick = false;
 
@@ -251,6 +277,10 @@ export function stepKart(
   if (state.knockbackTimer > 0) {
     state.knockbackTimer = Math.max(0, state.knockbackTimer - dt);
   }
+  const wasInRecoveryLock = state.wrongWayRecoveryLockTimer > 0;
+  if (wasInRecoveryLock) {
+    state.wrongWayRecoveryLockTimer = Math.max(0, state.wrongWayRecoveryLockTimer - dt);
+  }
 
   // Update active mini-turbo / pad boost timer
   if (state.boostTimer > 0) {
@@ -261,7 +291,8 @@ export function stepKart(
   }
 
   // Spin-out stun disables throttle/steering briefly and rotates visual chassis
-  const isSpinningOut = state.spinoutTimer > 0;
+  const wasSpinningOut = state.spinoutTimer > 0;
+  const isSpinningOut = wasSpinningOut;
   if (isSpinningOut) {
     state.spinoutTimer = Math.max(0, state.spinoutTimer - dt);
     state.spinoutVisualAngle += 14.5 * dt;
@@ -274,11 +305,12 @@ export function stepKart(
     state.driftTier = 0;
   }
 
+  const wasInKnockback = state.knockbackTimer > 0;
   const throttle = isSpinningOut ? 0 : clamp(input.throttle, 0, 1);
-  const brake = isSpinningOut ? 0 : clamp(input.brake, 0, 1);
-  const rawSteer = isSpinningOut ? 0 : clamp(input.steer, -1, 1);
+  const brake = isSpinningOut || wasInRecoveryLock ? 0 : clamp(input.brake, 0, 1);
+  const rawSteer = isSpinningOut || wasInRecoveryLock ? 0 : clamp(input.steer, -1, 1);
   const steer = state.knockbackTimer > 0 ? rawSteer * 0.35 : rawSteer;
-  const driftInput = isSpinningOut ? false : input.drift;
+  const driftInput = isSpinningOut || wasInRecoveryLock ? false : input.drift;
   const driftJustPressed = driftInput && !state.wasDriftPressed;
   state.wasDriftPressed = driftInput;
 
@@ -377,8 +409,9 @@ export function stepKart(
 
   const queryBefore = state.trackQuery;
   const rawOffRoad = queryBefore.isOffRoad;
-  // Apex Turbo Dash ignores off-road slowdown
-  const effectiveOffRoad = rawOffRoad && state.dashTimer <= 0;
+  // Apex Turbo Dash (and zero-off-road tracks like Orbital Tube) ignore grass slowdown
+  const effectiveOffRoad =
+    track.hasOffRoadSlowdown && rawOffRoad && state.dashTimer <= 0;
   const activeBonusSpeed = Math.max(
     state.boostTimer > 0 ? state.boostBonusSpeed : 0,
     state.dashTimer > 0 ? state.dashBonusSpeed : 0,
@@ -465,8 +498,8 @@ export function stepKart(
   };
 
   // 7. Query track surface, apply outer guardrail wall response, and snap Y to road/shoulder
-  let query = queryClosestTrackPoint(track, state.pose.position);
-  const wallLimit = query.roadWidth * 0.5 + tuning.wallShoulderWidth;
+  let query = queryClosestTrackPoint(track, state.pose.position, state.trackQuery.t);
+  const wallLimit = query.roadWidth * 0.5 + track.wallShoulderWidth;
 
   if (Math.abs(query.lateralOffset) > wallLimit) {
     const sign = query.lateralOffset >= 0 ? 1 : -1;
@@ -503,7 +536,7 @@ export function stepKart(
       state.pose.yaw = lerpAngle(state.pose.yaw, trackYaw, 1 - Math.exp(-9 * dt));
     }
 
-    query = queryClosestTrackPoint(track, state.pose.position);
+    query = queryClosestTrackPoint(track, state.pose.position, query.t);
   }
 
   const surfacePoint = addVec3(
@@ -556,8 +589,81 @@ export function stepKart(
   state.pose.roll = lerp(state.pose.roll, targetRoll, 1 - Math.exp(-12 * dt));
   state.wheelSpin += (state.speed * dt) / 0.28;
 
-  state.isOffRoad = query.isOffRoad;
+  state.isOffRoad = track.hasOffRoadSlowdown ? query.isOffRoad : false;
   state.trackQuery = query;
+
+  // 11. Wrong-Way Detection & Auto-Respawn (paused during spinout, knockback, recovery lock, or non-racing states)
+  if (!trackWrongWay) {
+    state.isWrongWay = false;
+    return;
+  }
+  if (wasSpinningOut || wasInKnockback || wasInRecoveryLock) {
+    return;
+  }
+
+  let deltaT = query.t - prevTrackT;
+  if (deltaT > 0.5) deltaT -= 1;
+  if (deltaT < -0.5) deltaT += 1;
+  const deltaMeters = deltaT * track.totalLength;
+
+  const headingDot = dotVec3(forwardFromYaw(state.pose.yaw), query.tangent);
+  if (deltaMeters < -0.01 && deltaMeters > -5.0) {
+    state.wrongWayDist += -deltaMeters;
+  } else if (deltaMeters > 0.02 && deltaMeters < 5.0 && headingDot > 0.25) {
+    state.wrongWayDist = Math.max(0, state.wrongWayDist - deltaMeters * 2.0);
+  }
+
+  if (headingDot > 0.35 && deltaMeters > 0.01 && state.wrongWayDist <= 0.5) {
+    state.lastValidT = query.t;
+    const safeHalfW = Math.max(0.5, query.roadWidth * 0.5 - 3.0);
+    state.lastValidLateral = clamp(query.lateralOffset, -safeHalfW, safeHalfW);
+  }
+
+  state.isWrongWay =
+    state.wrongWayDist >= WRONG_WAY_WARNING_DIST ||
+    (state.speed > 4 && headingDot < -0.35);
+
+  if (state.wrongWayDist >= WRONG_WAY_RESPAWN_DIST) {
+    const respawnSample = getTrackPointAtT(track, state.lastValidT);
+    const safeHalfW = Math.max(0.5, respawnSample.roadWidth * 0.5 - 3.0);
+    const safeLat = clamp(state.lastValidLateral, -safeHalfW, safeHalfW);
+    const respawnPos = addVec3(
+      respawnSample.position,
+      scaleVec3(respawnSample.right, safeLat),
+    );
+    const respawnYaw = yawFromForwardXZ(respawnSample.tangent);
+    const respawnPitch = Math.asin(clamp(respawnSample.tangent.y, -0.5, 0.5));
+
+    state.pose = {
+      position: { x: respawnPos.x, y: respawnPos.y, z: respawnPos.z },
+      yaw: respawnYaw,
+      visualSlipYaw: 0,
+      pitch: respawnPitch,
+      roll: respawnSample.bank,
+      hopOffset: 0,
+    };
+    state.prevPose = clonePose(state.pose);
+    state.velocity = { x: 0, y: 0, z: 0 };
+    state.speed = 0;
+    state.steerVisual = 0;
+    state.hopVelY = 0;
+    state.isDrifting = false;
+    state.driftDir = 0;
+    state.driftCharge = 0;
+    state.driftTier = 0;
+    state.wrongWayDist = 0;
+    state.isWrongWay = false;
+    state.wrongWayRecoveryLockTimer = WRONG_WAY_RECOVERY_LOCK;
+    state.wrongWayRespawnCount += 1;
+
+    const refreshedQuery = queryClosestTrackPoint(
+      track,
+      state.pose.position,
+      state.lastValidT,
+    );
+    state.trackQuery = refreshedQuery;
+    state.isOffRoad = track.hasOffRoadSlowdown ? refreshedQuery.isOffRoad : false;
+  }
 }
 
 export function interpolateKartPose(state: KartState, alpha: number): KartPose {

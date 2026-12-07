@@ -1,5 +1,6 @@
 import { RACER_ROSTER } from '../config/raceConfig.ts';
 import { SKILL_BY_RACER_ID } from '../config/skills.ts';
+import { TRACK_CATALOG, type TrackId } from '../config/tracks.ts';
 import type { MatchState, NetRole, PlayerLobbyState } from '../net/Protocol.ts';
 
 function hexToCss(hex: number): string {
@@ -18,6 +19,7 @@ export interface LobbyCallbacks {
   readonly onSoloClick: () => void;
   readonly onCreateRoom: (playerName: string) => Promise<void>;
   readonly onJoinRoom: (roomId: string, playerName: string) => Promise<void>;
+  readonly onSelectTrack: (trackId: TrackId) => void;
   readonly onSelectSlot: (slot: number) => void;
   readonly onToggleReady: () => void;
   readonly onStartOnlineRace: () => void;
@@ -38,6 +40,7 @@ export class LobbyUI {
   private readonly roleBadgeEl: HTMLElement;
   private readonly roomCodeTextEl: HTMLElement;
   private readonly copyInviteBtnEl: HTMLButtonElement;
+  private readonly roomTrackBarEl: HTMLDivElement;
   private readonly slotsGridEl: HTMLDivElement;
   private readonly roomErrorEl: HTMLDivElement;
   private readonly readyBtnEl: HTMLButtonElement;
@@ -98,6 +101,7 @@ export class LobbyUI {
             <button type="button" class="lobby-btn secondary small" id="btn-copy-invite">Copy Invite Link</button>
           </div>
 
+          <div class="room-track-bar" id="room-track-bar"></div>
           <div class="room-slots-grid" id="room-slots-grid"></div>
           <div class="lobby-error" id="lobby-room-error" style="display:none"></div>
 
@@ -125,6 +129,7 @@ export class LobbyUI {
     this.roleBadgeEl = this.root.querySelector('#room-role-badge')!;
     this.roomCodeTextEl = this.root.querySelector('#room-code-text')!;
     this.copyInviteBtnEl = this.root.querySelector('#btn-copy-invite')!;
+    this.roomTrackBarEl = this.root.querySelector('#room-track-bar')!;
     this.slotsGridEl = this.root.querySelector('#room-slots-grid')!;
     this.roomErrorEl = this.root.querySelector('#lobby-room-error')!;
     this.readyBtnEl = this.root.querySelector('#btn-ready-toggle')!;
@@ -272,6 +277,34 @@ export class LobbyUI {
     selfUserId: string,
     role: NetRole,
   ): void {
+    const activeTrackId: TrackId = match?.trackId ?? 'sunset_circuit';
+    const isHost = role === 'host';
+
+    this.roomTrackBarEl.innerHTML = `
+      <div class="room-track-label">TRACK ${isHost ? '(HOST SELECTS)' : '(SYNCED)'}</div>
+      <div class="room-track-buttons">
+        ${TRACK_CATALOG.map((t) => {
+          const active = t.id === activeTrackId;
+          return `
+            <button type="button" class="room-track-btn ${active ? 'is-selected' : ''}" data-track="${t.id}" ${isHost ? '' : 'disabled'}>
+              <span class="track-swatch" style="background:${t.accentColor}"></span>
+              <span>${t.name}</span>
+              <span class="track-len">${t.lengthLabel}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+    if (isHost) {
+      const tBtns = this.roomTrackBarEl.querySelectorAll<HTMLButtonElement>('.room-track-btn');
+      for (const tb of tBtns) {
+        tb.addEventListener('click', () => {
+          const tid = (tb.dataset.track ?? 'sunset_circuit') as TrackId;
+          this.callbacks.onSelectTrack(tid);
+        });
+      }
+    }
+
     const slots = match?.slots ?? RACER_ROSTER.map((r, idx) => ({
       slot: idx,
       racerId: r.id,

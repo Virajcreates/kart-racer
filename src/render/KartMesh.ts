@@ -274,6 +274,7 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   geometries.push(shieldGeo);
   const shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
   shieldMesh.position.set(0, 0.65, 0);
+  shieldMesh.renderOrder = 6;
   shieldMesh.visible = false;
   group.add(shieldMesh);
 

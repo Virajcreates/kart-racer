@@ -1,6 +1,7 @@
 import './style.css';
 import { AudioEngine } from './audio/AudioEngine.ts';
 import { RACER_ROSTER } from './config/raceConfig.ts';
+import type { TrackId } from './config/tracks.ts';
 import {
   DEFAULT_VEHICLE_TUNING,
   MAX_SIM_SUBSTEPS,
@@ -25,7 +26,7 @@ import { createPlaceholderKart, type KartView } from './render/KartMesh.ts';
 import { ParticlePool } from './render/ParticlePool.ts';
 import { SceneManager } from './render/SceneManager.ts';
 import { SkillViews } from './render/SkillViews.ts';
-import { buildTrackScene } from './render/TrackBuilder.ts';
+import { buildTrackScene, type BuiltTrack } from './render/TrackBuilder.ts';
 import {
   forwardFromYaw,
   interpolateKartPose,
@@ -45,7 +46,7 @@ import {
   updateRankings,
 } from './sim/RaceSim.ts';
 import { tryActivateSkill, type SkillEvent } from './sim/SkillSystem.ts';
-import { createDefaultTrack } from './sim/TrackMath.ts';
+import { createTrack } from './sim/TrackMath.ts';
 import { CharacterSelect } from './ui/CharacterSelect.ts';
 import { DebugHud } from './ui/DebugHud.ts';
 import { LobbyUI } from './ui/LobbyUI.ts';
@@ -58,12 +59,13 @@ if (!appRoot) {
   throw new Error('Missing #app mount element');
 }
 
-const track = createDefaultTrack();
+let track = createTrack('sunset_circuit');
 const raceState = createRaceState(track, 0);
 
 const sceneManager = new SceneManager({ container: appRoot });
-const builtTrack = buildTrackScene(track);
+let builtTrack: BuiltTrack = buildTrackScene(track);
 sceneManager.scene.add(builtTrack.group);
+sceneManager.applyEnvironmentTheme(track.id);
 
 const skillViews = new SkillViews();
 sceneManager.scene.add(skillViews.group);
@@ -109,6 +111,7 @@ let prevRacePhase = '';
 let prevPlayerLap = 1;
 let prevDriftTier: DriftTier = 0;
 let prevBoosting = false;
+let prevWrongWayRespawns = 0;
 let particleEmitAccum = 0;
 
 const urlRoomId = new URLSearchParams(window.location.search).get('room') ?? '';
@@ -153,16 +156,41 @@ audioEngine.subscribe((s) => {
   raceHud.syncAudioAndMotion(s.muted, s.volume, reducedMotion);
 });
 
-const charSelect = new CharacterSelect(appRoot, 0, (selectedSlot) => {
-  restartSoloRace(selectedSlot);
-});
+function switchActiveTrack(nextTrackId: TrackId): void {
+  if (track.id === nextTrackId) return;
+  sceneManager.scene.remove(builtTrack.group);
+  builtTrack.dispose();
+
+  track = createTrack(nextTrackId);
+  builtTrack = buildTrackScene(track);
+  sceneManager.scene.add(builtTrack.group);
+  sceneManager.applyEnvironmentTheme(track.id);
+  raceHud.setTrack(track);
+
+  resetRace(raceState, undefined, track);
+  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
+  Object.assign(window, { track });
+}
+
+const charSelect = new CharacterSelect(
+  appRoot,
+  0,
+  track.id,
+  (previewTrackId) => {
+    switchActiveTrack(previewTrackId);
+  },
+  (selectedSlot, selectedTrackId) => {
+    switchActiveTrack(selectedTrackId);
+    restartSoloRace(selectedSlot);
+  },
+);
 charSelect.hide();
 
 const lobbyUI = new LobbyUI(appRoot, urlRoomId, {
   onSoloClick: () => {
     lobbyUI.hide();
     raceHud.setNetworkStatus('offline', 1);
-    charSelect.show();
+    charSelect.show(track.id);
   },
   onCreateRoom: async (playerName) => {
     const code = generateShortRoomCode();
@@ -179,6 +207,11 @@ const lobbyUI = new LobbyUI(appRoot, urlRoomId, {
       self.userId,
       'guest',
     );
+  },
+  onSelectTrack: (trackId) => {
+    if (roomManager.getRole() !== 'host') return;
+    switchActiveTrack(trackId);
+    reconcileHostLobbyMatch();
   },
   onSelectSlot: (slot) => {
     void updateLocalLobbySlot(slot);
@@ -204,6 +237,7 @@ function resetAudioTrackers(): void {
   prevPlayerLap = 1;
   prevDriftTier = 0;
   prevBoosting = false;
+  prevWrongWayRespawns = 0;
   particlePool.clear();
 }
 
@@ -280,6 +314,7 @@ function reconcileHostLobbyMatch(): void {
   const nextSlots = buildOnlineSlotsFromPlayers(players, current?.slots);
   const nextMatch: MatchState = {
     phase: 'lobby',
+    trackId: track.id,
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,
@@ -335,7 +370,7 @@ async function startOnlineRaceFromHost(): Promise<void> {
     slots.findIndex((s) => s.userId === self.userId),
   );
 
-  resetRace(raceState, hostSlot);
+  resetRace(raceState, hostSlot, track);
   configureOnlineSlots(
     raceState,
     slots.map((s) => ({
@@ -359,6 +394,7 @@ async function startOnlineRaceFromHost(): Promise<void> {
 
   const nextMatch: MatchState = {
     phase: 'countdown',
+    trackId: track.id,
     countdownTimer: raceState.countdownTimer,
     goBannerTimer: 0,
     raceElapsed: 0,
@@ -387,6 +423,7 @@ async function returnHostToLobby(): Promise<void> {
   const slots = buildOnlineSlotsFromPlayers(roomManager.getPlayers(), current?.slots);
   const nextMatch: MatchState = {
     phase: 'lobby',
+    trackId: track.id,
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,
@@ -404,7 +441,7 @@ async function leaveOnlineToMenu(): Promise<void> {
   activeRaceSeq = -1;
   netSync.reset();
   await roomManager.leave();
-  resetRace(raceState, 0);
+  resetRace(raceState, 0, track);
   raceHud.reset();
   resetAudioTrackers();
   raceHud.setNetworkStatus('offline', 1);
@@ -415,6 +452,10 @@ async function leaveOnlineToMenu(): Promise<void> {
 function applyMatchStateOnGuest(match: MatchState): void {
   const self = roomManager.getSelfInfo();
   if (!self) return;
+
+  if (match.trackId && match.trackId !== track.id) {
+    switchActiveTrack(match.trackId);
+  }
 
   if (match.phase === 'lobby') {
     if (matchStartedInOnline) {
@@ -433,7 +474,7 @@ function applyMatchStateOnGuest(match: MatchState): void {
       0,
       match.slots.findIndex((s) => s.userId === self.userId),
     );
-    resetRace(raceState, guestSlot);
+    resetRace(raceState, guestSlot, track);
     configureOnlineSlots(
       raceState,
       match.slots.map((s) => ({
@@ -483,6 +524,7 @@ function applyWorldSnapOnGuest(snap: WorldSnapMsg): void {
       ownerId: o.ownerId,
       targetId: o.targetId,
       s: o.s,
+      t: o.s / Math.max(1, raceState.track.totalLength),
       lateralOffset: o.lat,
       position: { x: o.x, y: o.y, z: o.z },
       remainingLife: o.life,
@@ -800,7 +842,7 @@ roomManager.setCallbacks({
 });
 
 function restartSoloRace(nextPlayerSlot?: number): void {
-  resetRace(raceState, nextPlayerSlot);
+  resetRace(raceState, nextPlayerSlot, track);
   netSync.reset();
   raceHud.reset();
   resetAudioTrackers();
@@ -810,13 +852,13 @@ function restartSoloRace(nextPlayerSlot?: number): void {
 }
 
 function openSoloCharSelect(): void {
-  resetRace(raceState);
+  resetRace(raceState, undefined, track);
   netSync.reset();
   raceHud.reset();
   resetAudioTrackers();
   chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
   simAccumulator = 0;
-  charSelect.show();
+  charSelect.show(track.id);
 }
 
 function emitKartParticles(): void {
@@ -879,7 +921,6 @@ function emitKartParticles(): void {
   }
 }
 
-// Expose sim state for headless inspection if needed
 Object.assign(window, {
   raceState,
   track,
@@ -956,7 +997,6 @@ sceneManager.start((dt, elapsed) => {
       }
     }
 
-    // Audio & UI state transition cues
     const player = getPlayerEntry(raceState);
     if (raceState.phase === 'countdown') {
       const ceil = Math.max(1, Math.ceil(raceState.countdownTimer));
@@ -998,6 +1038,17 @@ sceneManager.start((dt, elapsed) => {
       }
     }
 
+    if (raceState.phase === 'racing' && player.kart.isWrongWay) {
+      audioEngine.playWrongWayBeep();
+    }
+    if (player.kart.wrongWayRespawnCount > prevWrongWayRespawns) {
+      prevWrongWayRespawns = player.kart.wrongWayRespawnCount;
+      chaseCamera.reset(player.kart.pose);
+      audioEngine.playWrongWayRespawn();
+    } else if (player.kart.wrongWayRespawnCount < prevWrongWayRespawns) {
+      prevWrongWayRespawns = player.kart.wrongWayRespawnCount;
+    }
+
     audioEngine.updateContinuous({
       active: raceState.phase === 'countdown' || raceState.phase === 'racing',
       speed: player.kart.speed,
@@ -1006,7 +1057,6 @@ sceneManager.start((dt, elapsed) => {
       isOffRoad: player.kart.isOffRoad,
     });
 
-    // Throttled particle emission (~30 Hz)
     particleEmitAccum += dt;
     if (particleEmitAccum >= 0.033) {
       particleEmitAccum = 0;
@@ -1015,7 +1065,6 @@ sceneManager.start((dt, elapsed) => {
       }
     }
 
-    // 20 Hz Network Transmit
     const nowMs = performance.now();
     if (netRole !== 'offline' && netSync.shouldSendLocalPose(nowMs)) {
       const localPlayer = getPlayerEntry(raceState);

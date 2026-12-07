@@ -77,6 +77,7 @@ async function getOrCreateTabIdentity(): Promise<UserIdentity> {
 function createInitialMatchState(hostUserId: string, hostName: string, hostSlot: number): MatchState {
   return {
     phase: 'lobby',
+    trackId: 'sunset_circuit',
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,

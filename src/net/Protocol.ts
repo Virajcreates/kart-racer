@@ -1,3 +1,4 @@
+import type { TrackId } from '../config/tracks.ts';
 import type { DriftTier } from '../sim/KartSim.ts';
 import type { RacePhase } from '../sim/RaceSim.ts';
 
@@ -31,6 +32,7 @@ export interface MatchStanding {
 
 export interface MatchState {
   phase: MatchPhase;
+  trackId: TrackId;
   countdownTimer: number;
   goBannerTimer: number;
   raceElapsed: number;

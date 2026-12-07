@@ -35,6 +35,8 @@ export class SkillViews {
         meshGroup = new THREE.Group();
         const core = new THREE.Mesh(this.orbCoreGeo, this.orbCoreMat);
         const ring = new THREE.Mesh(this.orbRingGeo, this.orbRingMat);
+        core.renderOrder = 3;
+        ring.renderOrder = 3;
         ring.rotation.x = Math.PI / 3;
         meshGroup.add(core, ring);
         this.group.add(meshGroup);
@@ -97,6 +99,8 @@ export class SkillViews {
         pulseGroup = new THREE.Group();
         const ring = new THREE.Mesh(this.pulseRingGeo, mat);
         const wall = new THREE.Mesh(this.pulseWallGeo, mat);
+        ring.renderOrder = 5;
+        wall.renderOrder = 5;
         wall.position.y = 0.45;
         pulseGroup.add(ring, wall);
         this.group.add(pulseGroup);

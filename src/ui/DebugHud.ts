@@ -169,7 +169,7 @@ export class DebugHud {
         : `${ns.role.toUpperCase()} | Peers:${ns.peerCount} | TX:${ns.txPerSec}/s RX:${ns.rxPerSec}/s`;
     const { input, dt } = snapshot;
     this.inputEl.textContent = `T:${input.throttle.toFixed(1)} B:${input.brake.toFixed(1)} S:${input.steer.toFixed(2)} D:${input.drift ? '1' : '0'} K:${input.skill ? '1' : '0'} dt:${(dt * 1000).toFixed(1)}ms`;
-    this.trackEl.textContent = `t=${q.t.toFixed(3)} lat=${q.lateralOffset.toFixed(1)}m ${q.isOffRoad ? 'OFF-ROAD' : 'ON-ROAD'}`;
+    this.trackEl.textContent = `${snapshot.race.track.id} | t=${q.t.toFixed(3)} lat=${q.lateralOffset.toFixed(1)}m ${q.isOffRoad ? 'OFF' : 'ON'}`;
   }
 
   public dispose(): void {

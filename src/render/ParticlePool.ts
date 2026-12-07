@@ -31,6 +31,7 @@ export class ParticlePool {
     this.mesh.name = 'particle-pool';
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 2;
 
     const initColor = new THREE.Color(0xffffff);
     for (let i = 0; i < MAX_PARTICLES; i++) {

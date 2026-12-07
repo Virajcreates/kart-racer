@@ -36,6 +36,7 @@ export class RaceHud {
   private readonly standingsListEl: HTMLElement;
 
   private readonly bannerEl: HTMLDivElement;
+  private readonly wrongWayEl: HTMLDivElement;
   private readonly alertPillEl: HTMLDivElement;
   private readonly netPillEl: HTMLDivElement;
   private readonly speedLinesEl: HTMLDivElement;
@@ -53,10 +54,10 @@ export class RaceHud {
 
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D;
-  private readonly track: TrackData;
-  private readonly mapScale: number;
-  private readonly mapOffsetX: number;
-  private readonly mapOffsetZ: number;
+  private track: TrackData;
+  private mapScale = 1;
+  private mapOffsetX = 0;
+  private mapOffsetZ = 0;
 
   private readonly resultsOverlayEl: HTMLDivElement;
   private readonly resultsTitleEl: HTMLElement;
@@ -67,6 +68,7 @@ export class RaceHud {
   private lastPhase = '';
   private lastRank = -1;
   private lastLap = -1;
+  private lastRespawnCount = 0;
   private lastBannerText = '';
   private lastStandingsSig = '';
   private lastResultsSig = '';
@@ -88,26 +90,7 @@ export class RaceHud {
     onToggleReducedMotion: () => void,
   ) {
     this.track = track;
-
-    // Precompute minimap projection bounds
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const s of track.samples) {
-      if (s.position.x < minX) minX = s.position.x;
-      if (s.position.x > maxX) maxX = s.position.x;
-      if (s.position.z < minZ) minZ = s.position.z;
-      if (s.position.z > maxZ) maxZ = s.position.z;
-    }
-    const pad = 16;
-    const spanX = Math.max(1, maxX - minX);
-    const spanZ = Math.max(1, maxZ - minZ);
-    this.mapScale = (MINIMAP_SIZE - pad * 2) / Math.max(spanX, spanZ);
-    this.mapOffsetX =
-      (MINIMAP_SIZE - spanX * this.mapScale) * 0.5 - minX * this.mapScale;
-    this.mapOffsetZ =
-      (MINIMAP_SIZE - spanZ * this.mapScale) * 0.5 - minZ * this.mapScale;
+    this.computeMinimapBounds(track);
 
     // Top-right race panel
     this.panelEl = document.createElement('div');
@@ -160,6 +143,13 @@ export class RaceHud {
     this.bannerEl.id = 'race-banner';
     this.bannerEl.style.display = 'none';
     container.appendChild(this.bannerEl);
+
+    // Top-center Wrong-Way flashing warning banner
+    this.wrongWayEl = document.createElement('div');
+    this.wrongWayEl.id = 'wrong-way-banner';
+    this.wrongWayEl.textContent = '⟲ WRONG WAY!';
+    this.wrongWayEl.style.display = 'none';
+    container.appendChild(this.wrongWayEl);
 
     // Top-center skill event alert pill + net role status pill
     this.netPillEl = document.createElement('div');
@@ -233,6 +223,32 @@ export class RaceHud {
 
     this.restartBtnEl.addEventListener('click', onRestart);
     this.changeRacerBtnEl.addEventListener('click', onChangeRacer);
+  }
+
+  public setTrack(track: TrackData): void {
+    this.track = track;
+    this.computeMinimapBounds(track);
+  }
+
+  private computeMinimapBounds(track: TrackData): void {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const s of track.samples) {
+      if (s.position.x < minX) minX = s.position.x;
+      if (s.position.x > maxX) maxX = s.position.x;
+      if (s.position.z < minZ) minZ = s.position.z;
+      if (s.position.z > maxZ) maxZ = s.position.z;
+    }
+    const pad = 16;
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    this.mapScale = (MINIMAP_SIZE - pad * 2) / Math.max(spanX, spanZ);
+    this.mapOffsetX =
+      (MINIMAP_SIZE - spanX * this.mapScale) * 0.5 - minX * this.mapScale;
+    this.mapOffsetZ =
+      (MINIMAP_SIZE - spanZ * this.mapScale) * 0.5 - minZ * this.mapScale;
   }
 
   public syncAudioAndMotion(
@@ -318,6 +334,7 @@ export class RaceHud {
     this.lastPhase = '';
     this.lastRank = -1;
     this.lastLap = -1;
+    this.lastRespawnCount = 0;
     this.lastBannerText = '';
     this.lastStandingsSig = '';
     this.lastResultsSig = '';
@@ -327,6 +344,7 @@ export class RaceHud {
     this.alertText = '';
     this.hitFlashTimer = 0;
     this.bannerEl.style.display = 'none';
+    this.wrongWayEl.style.display = 'none';
     this.alertPillEl.style.display = 'none';
     this.speedLinesEl.style.opacity = '0';
     this.hitFlashEl.style.opacity = '0';
@@ -340,22 +358,91 @@ export class RaceHud {
     const toMapX = (x: number) => x * this.mapScale + this.mapOffsetX;
     const toMapY = (z: number) => z * this.mapScale + this.mapOffsetZ;
 
-    // Track ribbon outline
-    ctx.beginPath();
+    // Track ribbon sorted by elevation so upper overpass cleanly masks lower underpass
     const samples = this.track.samples;
-    for (let i = 0; i < samples.length; i += 2) {
-      const mx = toMapX(samples[i].position.x);
-      const my = toMapY(samples[i].position.z);
-      if (i === 0) ctx.moveTo(mx, my);
-      else ctx.lineTo(mx, my);
+    const step = 2;
+    const segCount = Math.floor(samples.length / step);
+    const isOrbital = this.track.id === 'orbital_tube';
+
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < samples.length; i += step) {
+      const y = samples[i].position.y;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
-    ctx.closePath();
-    ctx.lineWidth = 7;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-    ctx.stroke();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(20, 26, 36, 0.9)';
-    ctx.stroke();
+    const ySpan = Math.max(0.1, maxY - minY);
+    const bandCount = ySpan > 3.0 ? 8 : 1;
+
+    interface MinimapRun {
+      readonly band: number;
+      readonly startSeg: number;
+      readonly endSeg: number;
+      readonly avgYNorm: number;
+    }
+
+    const runs: MinimapRun[] = [];
+    const getBand = (segIdx: number): number => {
+      if (bandCount === 1) return 0;
+      const a = samples[(segIdx * step) % samples.length];
+      const b = samples[((segIdx + 1) * step) % samples.length];
+      const midY = (a.position.y + b.position.y) * 0.5;
+      return Math.min(bandCount - 1, Math.max(0, Math.floor(((midY - minY) / ySpan) * bandCount)));
+    };
+
+    let runStart = 0;
+    let runBand = getBand(0);
+    for (let segIdx = 1; segIdx < segCount; segIdx++) {
+      const b = getBand(segIdx);
+      if (b !== runBand) {
+        runs.push({
+          band: runBand,
+          startSeg: runStart,
+          endSeg: segIdx,
+          avgYNorm: (runBand + 0.5) / bandCount,
+        });
+        runStart = segIdx;
+        runBand = b;
+      }
+    }
+    runs.push({
+      band: runBand,
+      startSeg: runStart,
+      endSeg: segCount,
+      avgYNorm: (runBand + 0.5) / bandCount,
+    });
+    runs.sort((a, b) => a.band - b.band);
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (const run of runs) {
+      ctx.beginPath();
+      for (let segIdx = run.startSeg; segIdx <= run.endSeg; segIdx++) {
+        const s = samples[(segIdx * step) % samples.length];
+        const mx = toMapX(s.position.x);
+        const my = toMapY(s.position.z);
+        if (segIdx === run.startSeg) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      }
+
+      // Dark outer casing stroke masks lower passages cleanly underneath Skybridge
+      ctx.lineWidth = 8.5;
+      ctx.strokeStyle = 'rgba(8, 12, 22, 0.94)';
+      ctx.stroke();
+
+      // Inner track fill (tinted brighter with elevation on Orbital Tube)
+      ctx.lineWidth = 4.5;
+      if (isOrbital) {
+        const r = Math.round(28 + run.avgYNorm * 68);
+        const g = Math.round(145 + run.avgYNorm * 95);
+        const b = Math.round(190 + run.avgYNorm * 65);
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.95)`;
+      } else {
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+      }
+      ctx.stroke();
+    }
 
     // Start/finish tick
     const start = samples[0];
@@ -480,6 +567,16 @@ export class RaceHud {
         this.skillSubEl.textContent = 'RECHARGING';
       }
     }
+
+    // Wrong-way warning & auto-respawn callout
+    if (player.kart.wrongWayRespawnCount > this.lastRespawnCount) {
+      this.pushAlert('WRONG WAY — RETURNED TO TRACK', 'warn', 1.9);
+    }
+    this.lastRespawnCount = player.kart.wrongWayRespawnCount;
+
+    const showWrongWay = state.phase === 'racing' && player.kart.isWrongWay;
+    this.wrongWayEl.style.display = showWrongWay ? 'block' : 'none';
+    this.wrongWayEl.classList.toggle('is-reduced-motion', this.reducedMotion);
 
     // Incoming Homing Orb warning check
     let incomingOrb = false;
@@ -610,6 +707,7 @@ export class RaceHud {
     this.minimapCanvas.parentElement?.remove();
     this.netPillEl.remove();
     this.bannerEl.remove();
+    this.wrongWayEl.remove();
     this.alertPillEl.remove();
     this.speedLinesEl.remove();
     this.hitFlashEl.remove();

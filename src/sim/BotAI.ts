@@ -98,8 +98,9 @@ function shouldBotCastSkill(
   for (const other of allKarts) {
     if (other.id === kart.id) continue;
     const dx = other.pose.position.x - kart.pose.position.x;
+    const dy = other.pose.position.y - kart.pose.position.y;
     const dz = other.pose.position.z - kart.pose.position.z;
-    if (dx * dx + dz * dz < 6.5 * 6.5) {
+    if (dx * dx + dy * dy + dz * dz < 6.5 * 6.5) {
       return true;
     }
   }

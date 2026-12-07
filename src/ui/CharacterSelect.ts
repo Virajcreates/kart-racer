@@ -1,5 +1,6 @@
 import { RACER_ROSTER } from '../config/raceConfig.ts';
 import { SKILL_BY_RACER_ID } from '../config/skills.ts';
+import { TRACK_CATALOG, type TrackId } from '../config/tracks.ts';
 
 function hexToCss(hex: number): string {
   return `#${hex.toString(16).padStart(6, '0')}`;
@@ -7,24 +8,44 @@ function hexToCss(hex: number): string {
 
 export class CharacterSelect {
   private readonly root: HTMLDivElement;
+  private readonly trackCards: HTMLButtonElement[] = [];
   private readonly cards: HTMLButtonElement[] = [];
   private readonly startBtn: HTMLButtonElement;
   private readonly keyHandler: (e: KeyboardEvent) => void;
 
   private selectedSlot = 0;
+  private selectedTrackId: TrackId = 'sunset_circuit';
   private visible = true;
-  private readonly onStart: (slotIndex: number) => void;
+  private readonly onSelectTrack: (trackId: TrackId) => void;
+  private readonly onStart: (slotIndex: number, trackId: TrackId) => void;
 
   constructor(
     container: HTMLElement,
     initialSlot: number,
-    onStart: (slotIndex: number) => void,
+    initialTrackId: TrackId,
+    onSelectTrack: (trackId: TrackId) => void,
+    onStart: (slotIndex: number, trackId: TrackId) => void,
   ) {
     this.selectedSlot = initialSlot;
+    this.selectedTrackId = initialTrackId;
+    this.onSelectTrack = onSelectTrack;
     this.onStart = onStart;
 
     this.root = document.createElement('div');
     this.root.id = 'char-select';
+
+    const tracksHtml = TRACK_CATALOG.map((track) => {
+      return `
+        <button type="button" class="track-card ${track.id === this.selectedTrackId ? 'is-selected' : ''}" data-track="${track.id}">
+          <div class="track-card-top">
+            <span class="track-swatch" style="background:${track.accentColor}"></span>
+            <span class="track-name">${track.name}</span>
+            <span class="track-len">${track.lengthLabel}</span>
+          </div>
+          <div class="track-sub">${track.subtitle}</div>
+        </button>
+      `;
+    }).join('');
 
     const cardsHtml = RACER_ROSTER.map((racer, idx) => {
       const skill = SKILL_BY_RACER_ID[racer.id];
@@ -46,8 +67,9 @@ export class CharacterSelect {
 
     this.root.innerHTML = `
       <div class="char-panel">
-        <div class="char-kicker">4-PLAYER KART RACER</div>
-        <h1 class="char-title">SELECT YOUR RACER</h1>
+        <div class="char-kicker">SOLO GRAND PRIX</div>
+        <h1 class="char-title">SELECT TRACK & RACER</h1>
+        <div class="track-grid">${tracksHtml}</div>
         <div class="char-grid">${cardsHtml}</div>
         <div class="char-footer">
           <span class="char-controls">WASD/Arrows: Drive &bull; Space: Drift &bull; Shift / E: Skill</span>
@@ -57,10 +79,20 @@ export class CharacterSelect {
     `;
     container.appendChild(this.root);
 
+    this.trackCards.push(
+      ...Array.from(this.root.querySelectorAll<HTMLButtonElement>('.track-card')),
+    );
     this.cards.push(
       ...Array.from(this.root.querySelectorAll<HTMLButtonElement>('.char-card')),
     );
     this.startBtn = this.root.querySelector('#char-start-btn')!;
+
+    for (const tCard of this.trackCards) {
+      tCard.addEventListener('click', () => {
+        const trackId = (tCard.dataset.track ?? 'sunset_circuit') as TrackId;
+        this.selectTrack(trackId);
+      });
+    }
 
     for (const card of this.cards) {
       card.addEventListener('click', () => {
@@ -102,7 +134,13 @@ export class CharacterSelect {
     return this.visible;
   }
 
-  public show(): void {
+  public show(trackId?: TrackId): void {
+    if (trackId) {
+      this.selectedTrackId = trackId;
+      this.trackCards.forEach((c) => {
+        c.classList.toggle('is-selected', c.dataset.track === trackId);
+      });
+    }
     this.visible = true;
     this.root.style.display = 'flex';
     this.startBtn.focus();
@@ -111,6 +149,14 @@ export class CharacterSelect {
   public hide(): void {
     this.visible = false;
     this.root.style.display = 'none';
+  }
+
+  public selectTrack(trackId: TrackId): void {
+    this.selectedTrackId = trackId;
+    this.trackCards.forEach((c) => {
+      c.classList.toggle('is-selected', c.dataset.track === trackId);
+    });
+    this.onSelectTrack(trackId);
   }
 
   public selectSlot(slot: number): void {
@@ -122,7 +168,7 @@ export class CharacterSelect {
 
   private confirmStart(): void {
     this.hide();
-    this.onStart(this.selectedSlot);
+    this.onStart(this.selectedSlot, this.selectedTrackId);
   }
 
   public dispose(): void {

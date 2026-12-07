@@ -26,6 +26,7 @@ export class AudioEngine {
   private settings: AudioSettings;
   private readonly listeners = new Set<AudioListener>();
   private lastOrbWarnMs = 0;
+  private lastWrongWayWarnMs = 0;
 
   private readonly unlockHandler: () => void;
   private readonly keyMuteHandler: (e: KeyboardEvent) => void;
@@ -397,6 +398,18 @@ export class AudioEngine {
     if (now - this.lastOrbWarnMs < 750) return;
     this.lastOrbWarnMs = now;
     this.playTone(960, 820, 0.08, 'square', 0.12, 0);
+  }
+
+  public playWrongWayBeep(): void {
+    const now = performance.now();
+    if (now - this.lastWrongWayWarnMs < 1000) return;
+    this.lastWrongWayWarnMs = now;
+    this.playTone(540, 440, 0.11, 'triangle', 0.16, 0);
+  }
+
+  public playWrongWayRespawn(): void {
+    this.playTone(330, 660, 0.18, 'triangle', 0.22, 0);
+    this.playTone(660, 987.77, 0.22, 'sine', 0.2, 0.09);
   }
 
   public playSkillSfx(

@@ -25,6 +25,7 @@ export interface HomingOrbEntity {
   readonly ownerId: string;
   readonly targetId: string | null;
   s: number;
+  t: number;
   lateralOffset: number;
   position: Vec3;
   remainingLife: number;
@@ -123,7 +124,9 @@ function triggerShieldKnockback(
   for (const other of racers) {
     if (other.profile.id === defender.profile.id) continue;
     const dx = other.kart.pose.position.x - center.x;
+    const dy = other.kart.pose.position.y - center.y;
     const dz = other.kart.pose.position.z - center.z;
+    if (Math.abs(dy) > 4.0) continue;
     const dSq = dx * dx + dz * dz;
     if (dSq > radiusSq) continue;
 
@@ -233,6 +236,7 @@ export function tryActivateSkill(
       ownerId: caster.profile.id,
       targetId,
       s: startS,
+      t: sample.t,
       lateralOffset: lat,
       position: pos,
       remainingLife: def.orbLifetime ?? 6.5,
@@ -266,7 +270,7 @@ export function tryActivateSkill(
 
     const fwd = forwardFromYaw(caster.kart.pose.yaw);
     const dropRaw = addVec3(caster.kart.pose.position, scaleVec3(fwd, -2.6));
-    const q = queryClosestTrackPoint(track, dropRaw);
+    const q = queryClosestTrackPoint(track, dropRaw, caster.kart.trackQuery.t);
     const clampedLat = Math.max(
       -q.roadWidth * 0.5 + 0.8,
       Math.min(q.roadWidth * 0.5 - 0.8, q.lateralOffset),
@@ -344,6 +348,7 @@ export function stepSkills(
 
     orb.s = (orb.s + orbSpeed * dt) % track.totalLength;
     const sample = getTrackPointAtDistance(track, orb.s);
+    orb.t = sample.t;
 
     let desiredLat = 0;
     if (orb.targetId) {

@@ -59,7 +59,7 @@ export interface RacerEntry {
 }
 
 export interface RaceState {
-  readonly track: TrackData;
+  track: TrackData;
   readonly racers: readonly RacerEntry[];
   readonly skillWorld: SkillWorldState;
   playerSlot: number;
@@ -228,11 +228,18 @@ export function applyRemoteKartSnapshot(
   k.spinoutTimer = snap.spinoutTimer;
   k.knockbackTimer = snap.knockbackTimer;
   k.spinoutVisualAngle = snap.spinoutVisualAngle;
-  k.trackQuery = queryClosestTrackPoint(track, k.pose.position);
-  k.isOffRoad = k.trackQuery.isOffRoad;
+  k.trackQuery = queryClosestTrackPoint(track, k.pose.position, k.trackQuery.t);
+  k.isOffRoad = track.hasOffRoadSlowdown ? k.trackQuery.isOffRoad : false;
 }
 
-export function resetRace(state: RaceState, nextPlayerSlot?: number): void {
+export function resetRace(
+  state: RaceState,
+  nextPlayerSlot?: number,
+  nextTrack?: TrackData,
+): void {
+  if (nextTrack) {
+    state.track = nextTrack;
+  }
   const slot =
     nextPlayerSlot !== undefined ? nextPlayerSlot : state.playerSlot;
   const fresh = createRaceState(state.track, slot);
@@ -281,6 +288,12 @@ export function resetRace(state: RaceState, nextPlayerSlot?: number): void {
     target.kart.spinoutTimer = 0;
     target.kart.spinoutVisualAngle = 0;
     target.kart.knockbackTimer = 0;
+    target.kart.lastValidT = src.kart.lastValidT;
+    target.kart.lastValidLateral = src.kart.lastValidLateral;
+    target.kart.wrongWayDist = 0;
+    target.kart.isWrongWay = false;
+    target.kart.wrongWayRespawnCount = 0;
+    target.kart.wrongWayRecoveryLockTimer = 0;
     target.kart.trackQuery = src.kart.trackQuery;
 
     target.aiState.lastProgressS = src.aiState.lastProgressS;
@@ -317,8 +330,9 @@ function checkCheckpointAdvance(
   const prevDist = dotVec3(subVec3(prevPos, cp.center), cp.normal);
   const currDist = dotVec3(subVec3(currPos, cp.center), cp.normal);
   const latOffset = Math.abs(dotVec3(subVec3(currPos, cp.center), cp.right));
+  const vertOffset = Math.abs(dotVec3(subVec3(currPos, cp.center), cp.up));
 
-  if (prevDist < 0 && currDist >= 0 && latOffset <= cp.halfWidth + 4.0) {
+  if (prevDist < 0 && currDist >= 0 && latOffset <= cp.halfWidth + 4.0 && vertOffset <= 6.0) {
     if (entry.nextCheckpoint === 0) {
       entry.completedLaps += 1;
       if (entry.completedLaps >= TOTAL_LAPS) {
@@ -347,7 +361,9 @@ function resolveKartCollisions(racers: readonly RacerEntry[]): void {
       const b = racers[j].kart;
 
       const dx = b.pose.position.x - a.pose.position.x;
+      const dy = b.pose.position.y - a.pose.position.y;
       const dz = b.pose.position.z - a.pose.position.z;
+      if (Math.abs(dy) > 2.8) continue;
       const distSq = dx * dx + dz * dz;
 
       if (distSq >= minDistSq) continue;
@@ -477,6 +493,7 @@ export function stepRace(
         state.track,
         dt,
         DEFAULT_VEHICLE_TUNING,
+        false,
       );
     } else {
       stepKart(
@@ -485,6 +502,7 @@ export function stepRace(
         state.track,
         dt,
         DEFAULT_VEHICLE_TUNING,
+        state.phase === 'racing',
       );
     }
     return;
@@ -573,7 +591,14 @@ export function stepRace(
       tryActivateSkill(state.skillWorld, r, state.racers, state.track);
     }
 
-    stepKart(r.kart, input, state.track, dt, DEFAULT_VEHICLE_TUNING);
+    stepKart(
+      r.kart,
+      input,
+      state.track,
+      dt,
+      DEFAULT_VEHICLE_TUNING,
+      state.phase === 'racing' && !r.finished,
+    );
     checkCheckpointAdvance(r, prevPos, r.kart.pose.position, state);
     r.lastCheckpointPos = { ...r.kart.pose.position };
   }

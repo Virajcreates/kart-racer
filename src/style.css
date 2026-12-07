@@ -255,6 +255,44 @@ canvas {
   color: #a7f3d0;
 }
 
+/* Top-center Wrong-Way flashing banner */
+#wrong-way-banner {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top) + 48px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 112;
+  padding: 10px 24px;
+  border-radius: 12px;
+  background: rgba(153, 27, 27, 0.94);
+  border: 2px solid #fca5a5;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  color: #fff7ed;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+  user-select: none;
+  pointer-events: none;
+  animation: wrong-way-pulse 0.55s ease-in-out infinite alternate;
+}
+
+#wrong-way-banner.is-reduced-motion {
+  animation: none;
+}
+
+@keyframes wrong-way-pulse {
+  from {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.03);
+  }
+  to {
+    opacity: 0.72;
+    transform: translateX(-50%) scale(0.97);
+  }
+}
+
 /* Race HUD (top-right panel) */
 #race-panel {
   position: fixed;
@@ -1100,5 +1138,118 @@ canvas {
   pointer-events: none;
   box-shadow: inset 0 0 90px rgba(248, 113, 113, 0.9);
 }
+
+/* Track Select Cards (Solo & Online Lobby) */
+.track-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 600px) {
+  .track-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.track-card {
+  text-align: left;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  color: #e6edf3;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.track-card:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.track-card.is-selected {
+  background: rgba(0, 245, 255, 0.12);
+  border-color: #00f5ff;
+}
+
+.track-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.track-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.track-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  flex: 1;
+}
+
+.track-len {
+  font-size: 11px;
+  color: #9ca3af;
+  font-weight: 700;
+}
+
+.track-sub {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.room-track-bar {
+  margin-bottom: 12px;
+}
+
+.room-track-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #8b949e;
+  margin-bottom: 6px;
+}
+
+.room-track-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.room-track-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e6edf3;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-track-btn.is-selected {
+  background: rgba(0, 245, 255, 0.14);
+  border-color: #00f5ff;
+  color: #ffffff;
+}
+
+.room-track-btn:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
 
 

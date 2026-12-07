@@ -1,6 +1,10 @@
 export const SIM_FIXED_DT = 1 / 60;
 export const MAX_SIM_SUBSTEPS = 4;
 
+export const WRONG_WAY_WARNING_DIST = 2.5;
+export const WRONG_WAY_RESPAWN_DIST = 12.5;
+export const WRONG_WAY_RECOVERY_LOCK = 0.25;
+
 export interface VehicleTuning {
   /** Base top forward speed on asphalt (m/s). */
   readonly maxSpeed: number;

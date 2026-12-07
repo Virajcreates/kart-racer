@@ -1,3 +1,5 @@
+import { TRACKS_BY_ID, type TrackId } from '../config/tracks.ts';
+
 export interface Vec3 {
   readonly x: number;
   readonly y: number;
@@ -97,6 +99,9 @@ export interface GridTransform {
 }
 
 export interface TrackData {
+  readonly id: TrackId;
+  readonly wallShoulderWidth: number;
+  readonly hasOffRoadSlowdown: boolean;
   readonly controlPoints: readonly TrackControlPoint[];
   readonly samples: readonly TrackSample[];
   readonly totalLength: number;
@@ -187,22 +192,88 @@ function catmullRomDerivativeScalar(
   );
 }
 
-const DEFAULT_CONTROL_POINTS: readonly TrackControlPoint[] = [
-  // Main start/finish straight heading -Z
-  { position: vec3(0, 0.35, 28), bank: 0, width: DEFAULT_ROAD_WIDTH },
-  { position: vec3(0, 0.35, -52), bank: 0, width: DEFAULT_ROAD_WIDTH },
-  // Sweeping banked Turn 1 & 2 (right-handers)
-  { position: vec3(38, 3.2, -112), bank: -0.15, width: DEFAULT_ROAD_WIDTH },
-  { position: vec3(106, 5.0, -110), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
-  { position: vec3(142, 3.4, -52), bank: -0.11, width: DEFAULT_ROAD_WIDTH },
-  // Mid-track chicane (left kink)
-  { position: vec3(104, 2.2, 2), bank: 0.12, width: DEFAULT_ROAD_WIDTH },
-  // Back banked sweeper returning to the main straight
-  { position: vec3(136, 2.4, 66), bank: -0.14, width: DEFAULT_ROAD_WIDTH },
-  { position: vec3(94, 2.4, 120), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
-  { position: vec3(34, 2.0, 128), bank: -0.12, width: DEFAULT_ROAD_WIDTH },
-  { position: vec3(0, 0.5, 92), bank: 0, width: DEFAULT_ROAD_WIDTH },
-];
+interface PadSpec {
+  readonly tCenter: number;
+  readonly lateralOffset: number;
+  readonly width: number;
+  readonly length: number;
+}
+
+interface TrackBlueprint {
+  readonly controlPoints: readonly TrackControlPoint[];
+  readonly boostPadSpecs: readonly PadSpec[];
+  readonly energyPadSpecs: readonly PadSpec[];
+}
+
+const SUNSET_CIRCUIT_BLUEPRINT: TrackBlueprint = {
+  controlPoints: [
+    // Main start/finish straight heading -Z
+    { position: vec3(0, 0.35, 28), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 0.35, -52), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    // Sweeping banked Turn 1 & 2 (right-handers)
+    { position: vec3(38, 3.2, -112), bank: -0.15, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(106, 5.0, -110), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(142, 3.4, -52), bank: -0.11, width: DEFAULT_ROAD_WIDTH },
+    // Mid-track chicane (left kink)
+    { position: vec3(104, 2.2, 2), bank: 0.12, width: DEFAULT_ROAD_WIDTH },
+    // Back banked sweeper returning to the main straight
+    { position: vec3(136, 2.4, 66), bank: -0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(94, 2.4, 120), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(34, 2.0, 128), bank: -0.12, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 0.5, 92), bank: 0, width: DEFAULT_ROAD_WIDTH },
+  ],
+  boostPadSpecs: [
+    { tCenter: 0.31, lateralOffset: -2.5, width: 4.5, length: 9.0 },
+    { tCenter: 0.58, lateralOffset: 2.5, width: 4.5, length: 9.0 },
+    { tCenter: 0.85, lateralOffset: 0.0, width: 5.0, length: 9.5 },
+  ],
+  energyPadSpecs: [
+    { tCenter: 0.17, lateralOffset: 3.5, width: 4.0, length: 7.5 },
+    { tCenter: 0.44, lateralOffset: -3.2, width: 4.0, length: 7.5 },
+    { tCenter: 0.7, lateralOffset: -3.4, width: 4.0, length: 7.5 },
+    { tCenter: 0.93, lateralOffset: 2.8, width: 4.0, length: 7.5 },
+  ],
+};
+
+const ORBITAL_TUBE_BLUEPRINT: TrackBlueprint = {
+  controlPoints: [
+    // Sector 1: Start/Finish straight heading -Z -> Launch & Spiral Climb to +32m
+    { position: vec3(0, 0, -64), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(14, 8, -130), bank: -0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(92, 21, -138), bank: -0.24, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(120, 31, -66), bank: -0.2, width: DEFAULT_ROAD_WIDTH },
+    // Sector 2: High-altitude Skybridge Overpass directly above lower deck (+32m)
+    { position: vec3(64, 32, -18), bank: -0.04, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 32, 0), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-68, 32, 20), bank: 0.04, width: DEFAULT_ROAD_WIDTH },
+    // Sector 3: Zero-G Dive back to 0m + Left-Right Drift S-Chicane & Hairpin
+    { position: vec3(-132, 18, 62), bank: 0.22, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-128, 2, 132), bank: 0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-62, 0, 140), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-14, 0, 182), bank: 0.2, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(48, 0, 148), bank: 0.22, width: DEFAULT_ROAD_WIDTH },
+    // Sector 4: Underpass Sprint at 0m passing underneath the +32m Skybridge
+    { position: vec3(12, 0, 76), bank: 0.06, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 0, 0), bank: 0, width: DEFAULT_ROAD_WIDTH },
+  ],
+  boostPadSpecs: [
+    { tCenter: 0.11, lateralOffset: 0.0, width: 5.0, length: 9.5 },
+    { tCenter: 0.32, lateralOffset: 0.0, width: 5.0, length: 9.5 },
+    { tCenter: 0.89, lateralOffset: -3.0, width: 4.5, length: 9.0 },
+    { tCenter: 0.95, lateralOffset: 3.0, width: 4.5, length: 9.0 },
+  ],
+  energyPadSpecs: [
+    { tCenter: 0.19, lateralOffset: 4.0, width: 4.2, length: 7.5 },
+    { tCenter: 0.51, lateralOffset: -4.0, width: 4.2, length: 7.5 },
+    { tCenter: 0.64, lateralOffset: 4.0, width: 4.2, length: 7.5 },
+    { tCenter: 0.77, lateralOffset: -4.0, width: 4.2, length: 7.5 },
+  ],
+};
+
+const BLUEPRINTS_BY_ID: Record<TrackId, TrackBlueprint> = {
+  sunset_circuit: SUNSET_CIRCUIT_BLUEPRINT,
+  orbital_tube: ORBITAL_TUBE_BLUEPRINT,
+};
 
 function evaluateRawSpline(
   controlPoints: readonly TrackControlPoint[],
@@ -302,7 +373,10 @@ function buildTrackSamples(
   return { samples, totalLength };
 }
 
-function buildCheckpoints(trackSamples: readonly TrackSample[], totalLength: number): CheckpointPlane[] {
+function buildCheckpoints(
+  trackSamples: readonly TrackSample[],
+  totalLength: number,
+): CheckpointPlane[] {
   const checkpointCount = 6;
   const checkpoints: CheckpointPlane[] = [];
   for (let i = 0; i < checkpointCount; i++) {
@@ -322,59 +396,12 @@ function buildCheckpoints(trackSamples: readonly TrackSample[], totalLength: num
   return checkpoints;
 }
 
-interface BoostPadSpec {
-  readonly tCenter: number;
-  readonly lateralOffset: number;
-  readonly width: number;
-  readonly length: number;
-}
-
-const BOOST_PAD_SPECS: readonly BoostPadSpec[] = [
-  // Pad 0: End of Turn 2 exit onto the back chicane approach
-  { tCenter: 0.31, lateralOffset: -2.5, width: 4.5, length: 9.0 },
-  // Pad 1: Mid-circuit back straight after chicane
-  { tCenter: 0.58, lateralOffset: 2.5, width: 4.5, length: 9.0 },
-  // Pad 2: Final corner exit onto the main straight
-  { tCenter: 0.85, lateralOffset: 0.0, width: 5.0, length: 9.5 },
-];
-
-const ENERGY_PAD_SPECS: readonly BoostPadSpec[] = [
-  { tCenter: 0.17, lateralOffset: 3.5, width: 4.0, length: 7.5 },
-  { tCenter: 0.44, lateralOffset: -3.2, width: 4.0, length: 7.5 },
-  { tCenter: 0.7, lateralOffset: -3.4, width: 4.0, length: 7.5 },
-  { tCenter: 0.93, lateralOffset: 2.8, width: 4.0, length: 7.5 },
-];
-
-function buildEnergyPads(
-  controlPoints: readonly TrackControlPoint[],
-  totalLength: number,
-): EnergyPadZone[] {
-  return ENERGY_PAD_SPECS.map((spec, id) => {
-    const halfT = (spec.length * 0.5) / totalLength;
-    const sample = evaluateRawSpline(controlPoints, spec.tCenter);
-    const center = addVec3(sample.position, scaleVec3(sample.right, spec.lateralOffset));
-    return {
-      id,
-      tStart: wrapUnit(spec.tCenter - halfT),
-      tEnd: wrapUnit(spec.tCenter + halfT),
-      tCenter: spec.tCenter,
-      lateralOffset: spec.lateralOffset,
-      width: spec.width,
-      length: spec.length,
-      center,
-      tangent: sample.tangent,
-      right: sample.right,
-      up: sample.up,
-      cooldownReductionSeconds: 3.0,
-    };
-  });
-}
-
 function buildBoostPads(
   controlPoints: readonly TrackControlPoint[],
   totalLength: number,
+  specs: readonly PadSpec[],
 ): BoostPadZone[] {
-  return BOOST_PAD_SPECS.map((spec, id) => {
+  return specs.map((spec, id) => {
     const halfT = (spec.length * 0.5) / totalLength;
     const sample = evaluateRawSpline(controlPoints, spec.tCenter);
     const center = addVec3(sample.position, scaleVec3(sample.right, spec.lateralOffset));
@@ -392,6 +419,32 @@ function buildBoostPads(
       up: sample.up,
       speedMultiplier: 1.45,
       durationSeconds: 1.2,
+    };
+  });
+}
+
+function buildEnergyPads(
+  controlPoints: readonly TrackControlPoint[],
+  totalLength: number,
+  specs: readonly PadSpec[],
+): EnergyPadZone[] {
+  return specs.map((spec, id) => {
+    const halfT = (spec.length * 0.5) / totalLength;
+    const sample = evaluateRawSpline(controlPoints, spec.tCenter);
+    const center = addVec3(sample.position, scaleVec3(sample.right, spec.lateralOffset));
+    return {
+      id,
+      tStart: wrapUnit(spec.tCenter - halfT),
+      tEnd: wrapUnit(spec.tCenter + halfT),
+      tCenter: spec.tCenter,
+      lateralOffset: spec.lateralOffset,
+      width: spec.width,
+      length: spec.length,
+      center,
+      tangent: sample.tangent,
+      right: sample.right,
+      up: sample.up,
+      cooldownReductionSeconds: 3.0,
     };
   });
 }
@@ -430,15 +483,30 @@ function sampleFromLutByT(samples: readonly TrackSample[], t: number): TrackSamp
   };
 }
 
-export function createDefaultTrack(): TrackData {
-  const controlPoints = DEFAULT_CONTROL_POINTS;
-  const { samples, totalLength } = buildTrackSamples(controlPoints, LUT_SAMPLE_COUNT);
+export function createTrack(trackId: TrackId = 'sunset_circuit'): TrackData {
+  const meta = TRACKS_BY_ID[trackId] ?? TRACKS_BY_ID.sunset_circuit;
+  const blueprint = BLUEPRINTS_BY_ID[meta.id];
+  const { samples, totalLength } = buildTrackSamples(
+    blueprint.controlPoints,
+    LUT_SAMPLE_COUNT,
+  );
   const checkpoints = buildCheckpoints(samples, totalLength);
-  const boostPads = buildBoostPads(controlPoints, totalLength);
-  const energyPads = buildEnergyPads(controlPoints, totalLength);
+  const boostPads = buildBoostPads(
+    blueprint.controlPoints,
+    totalLength,
+    blueprint.boostPadSpecs,
+  );
+  const energyPads = buildEnergyPads(
+    blueprint.controlPoints,
+    totalLength,
+    blueprint.energyPadSpecs,
+  );
 
   return {
-    controlPoints,
+    id: meta.id,
+    wallShoulderWidth: meta.wallShoulderWidth,
+    hasOffRoadSlowdown: meta.hasOffRoadSlowdown,
+    controlPoints: blueprint.controlPoints,
     samples,
     totalLength,
     defaultRoadWidth: DEFAULT_ROAD_WIDTH,
@@ -446,6 +514,10 @@ export function createDefaultTrack(): TrackData {
     boostPads,
     energyPads,
   };
+}
+
+export function createDefaultTrack(): TrackData {
+  return createTrack('sunset_circuit');
 }
 
 export function getTrackPointAtT(track: TrackData, t: number): TrackSample {
@@ -490,31 +562,22 @@ export function getRoadWidthAtT(track: TrackData, t: number): number {
   return evaluateRawSpline(track.controlPoints, t).roadWidth;
 }
 
-export function queryClosestTrackPoint(track: TrackData, pos: Vec3): ClosestTrackQuery {
-  const samples = track.samples;
+function projectOntoTrackNeighborhood(
+  samples: readonly TrackSample[],
+  pos: Vec3,
+  centerIdx: number,
+  initialDistSq: number,
+): { bestT: number; minProjDistSq: number } {
   const n = samples.length;
-
-  let bestIdx = 0;
-  let bestDistSq = Infinity;
-  for (let i = 0; i < n; i++) {
-    const d = subVec3(pos, samples[i].position);
-    const dSq = lengthSqVec3(d);
-    if (dSq < bestDistSq) {
-      bestDistSq = dSq;
-      bestIdx = i;
-    }
-  }
-
-  // Refine along the best neighboring segment by projecting onto tangent
-  const prevIdx = (bestIdx - 1 + n) % n;
-  const nextIdx = (bestIdx + 1) % n;
+  const prevIdx = (centerIdx - 1 + n) % n;
+  const nextIdx = (centerIdx + 1) % n;
   const candidateSegs = [
-    [prevIdx, bestIdx],
-    [bestIdx, nextIdx],
+    [prevIdx, centerIdx],
+    [centerIdx, nextIdx],
   ] as const;
 
-  let bestT = bestIdx / n;
-  let minProjDistSq = bestDistSq;
+  let bestT = centerIdx / n;
+  let minProjDistSq = initialDistSq;
 
   for (const [iA, iB] of candidateSegs) {
     const a = samples[iA].position;
@@ -530,6 +593,58 @@ export function queryClosestTrackPoint(track: TrackData, pos: Vec3): ClosestTrac
       minProjDistSq = distSq;
       bestT = wrapUnit((iA + u) / n);
     }
+  }
+
+  return { bestT, minProjDistSq };
+}
+
+const LOCAL_QUERY_HALF_WINDOW_T = 0.08;
+const LOCAL_QUERY_FALLBACK_DIST_SQ = 22 * 22;
+
+export function queryClosestTrackPoint(
+  track: TrackData,
+  pos: Vec3,
+  hintT?: number,
+): ClosestTrackQuery {
+  const samples = track.samples;
+  const n = samples.length;
+
+  let bestT = 0;
+  let resolvedLocally = false;
+
+  if (hintT !== undefined && Number.isFinite(hintT)) {
+    const centerIdx = Math.round(wrapUnit(hintT) * n) % n;
+    const halfSpan = Math.ceil(LOCAL_QUERY_HALF_WINDOW_T * n);
+    let localBestIdx = centerIdx;
+    let localBestDistSq = Infinity;
+
+    for (let offset = -halfSpan; offset <= halfSpan; offset++) {
+      const idx = (centerIdx + offset + n) % n;
+      const dSq = lengthSqVec3(subVec3(pos, samples[idx].position));
+      if (dSq < localBestDistSq) {
+        localBestDistSq = dSq;
+        localBestIdx = idx;
+      }
+    }
+
+    const projected = projectOntoTrackNeighborhood(samples, pos, localBestIdx, localBestDistSq);
+    if (projected.minProjDistSq <= LOCAL_QUERY_FALLBACK_DIST_SQ) {
+      bestT = projected.bestT;
+      resolvedLocally = true;
+    }
+  }
+
+  if (!resolvedLocally) {
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < n; i++) {
+      const dSq = lengthSqVec3(subVec3(pos, samples[i].position));
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    bestT = projectOntoTrackNeighborhood(samples, pos, bestIdx, bestDistSq).bestT;
   }
 
   const sample = getTrackPointAtT(track, bestT);
@@ -596,7 +711,6 @@ export function queryEnergyPad(track: TrackData, pos: Vec3): EnergyPadZone | nul
 }
 
 export function getStartGridTransform(track: TrackData, slotIndex: number): GridTransform {
-  // Staggered 2x2 starting grid behind the start/finish line (t = 0)
   const row = Math.floor(slotIndex / 2);
   const col = slotIndex % 2;
   const backMeters = 6.5 + row * 6.0;
