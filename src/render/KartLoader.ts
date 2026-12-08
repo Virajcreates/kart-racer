@@ -28,7 +28,7 @@ export function getKartAssetKey(racerIdOrName: string): KartModelId {
 }
 
 export function getKartAssetUrl(key: KartModelId): string {
-  return `/assets/karts/${key}.glb`;
+  return `${import.meta.env.BASE_URL}assets/karts/${key}.glb`;
 }
 
 const REQUIRED_NODE_NAMES = [

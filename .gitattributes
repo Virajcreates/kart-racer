@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.glb binary
+*.png binary
+
+# Exclude agent skill vendor files from GitHub language bar stats
+.agents/** linguist-vendored

@@ -54,7 +54,7 @@ export class PropLoader {
     const existing = this.inflight.get(id);
     if (existing) return existing;
 
-    const url = `/assets/props/${id}.glb`;
+    const url = `${import.meta.env.BASE_URL}assets/props/${id}.glb`;
     const promise = this.loader
       .loadAsync(url)
       .then((gltf) => {

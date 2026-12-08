@@ -1,11 +1,30 @@
 {
-  "name": "godot-mario-kart",
+  "name": "turbo-kart-arena",
   "private": true,
-  "version": "0.0.0",
+  "version": "3.0.0",
+  "description": "4-player browser arcade kart racer built with Blender, Three.js, TypeScript, and serverless Trystero WebRTC P2P",
+  "license": "MIT",
+  "homepage": "https://virajcreates.github.io/kart-racer/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Virajcreates/kart-racer.git"
+  },
+  "keywords": [
+    "threejs",
+    "typescript",
+    "webrtc",
+    "trystero",
+    "kart-racer",
+    "arcade-racing",
+    "blender",
+    "vite",
+    "webgl",
+    "browser-game"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build --base=./",
     "preview": "vite preview"
   },
   "devDependencies": {

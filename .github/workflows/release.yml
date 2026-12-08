@@ -1,0 +1,49 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Package static web archive
+        run: |
+          cd dist
+          zip -r ../turbo-kart-arena-${{ github.ref_name }}-web.zip .
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: turbo-kart-arena-${{ github.ref_name }}-web.zip
+          body: |
+            ## Turbo Kart Arena ${{ github.ref_name }}
+
+            **4-Player Browser Arcade Kart Racer** built with Blender 5.3, Three.js (`r187`), TypeScript, procedural Web Audio, and serverless Trystero WebRTC P2P multiplayer.
+
+            ### Highlights
+            - **3 Distinct Circuits:** Sunset Circuit, Orbital Tube (3D figure-8), and Canyon Mirage (desert switchbacks + animated Oasis Lagoon)
+            - **4 Sculpted Blender Karts & Skills:** Apex (Turbo Dash), Nova (Homing Orb), Vex (Shock Mine), Aegis (Pulse Shield)
+            - **Arcade Grand Prix UI:** Live 4-kart Chaos Attract background, 3-tier hop/drift mini-turbos, keyboard + mouse + gamepad support, and persistent audio/graphics settings
+            - **Serverless 4-Player P2P Multiplayer:** Shareable `?room=...` invite links with automatic AI bot fill & disconnect handoff
