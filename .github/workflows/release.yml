@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v3.0.0)'
+        required: true
+        default: 'v3.0.0'
 
 permissions:
   contents: write
@@ -30,15 +36,17 @@ jobs:
       - name: Package static web archive
         run: |
           cd dist
-          zip -r ../turbo-kart-arena-${{ github.ref_name }}-web.zip .
+          zip -r ../turbo-kart-arena-${{ github.event.inputs.tag || github.ref_name }}.zip .
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Turbo Kart Arena ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true
-          files: turbo-kart-arena-${{ github.ref_name }}-web.zip
+          files: turbo-kart-arena-${{ github.event.inputs.tag || github.ref_name }}.zip
           body: |
-            ## Turbo Kart Arena ${{ github.ref_name }}
+            ## Turbo Kart Arena ${{ github.event.inputs.tag || github.ref_name }}
 
             **4-Player Browser Arcade Kart Racer** built with Blender 5.3, Three.js (`r187`), TypeScript, procedural Web Audio, and serverless Trystero WebRTC P2P multiplayer.
 
