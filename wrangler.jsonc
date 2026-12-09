@@ -1,0 +1,10 @@
+{
+  "name": "kart-racer",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-09",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  }
+}
