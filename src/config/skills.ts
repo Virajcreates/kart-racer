@@ -1,4 +1,4 @@
-export type SkillId = 'turbo_dash' | 'homing_orb' | 'shock_mine' | 'pulse_shield';
+export type SkillId = 'turbo_dash' | 'homing_orb' | 'shock_mine' | 'pulse_shield' | 'phase_blink';
 
 export interface SkillDefinition {
   readonly id: SkillId;
@@ -22,6 +22,9 @@ export interface SkillDefinition {
   readonly knockbackSpeed?: number;
   readonly shieldPulseRadius?: number;
   readonly shieldPulseKnockback?: number;
+  readonly blinkDistanceMeters?: number;
+  readonly blinkSpeedBonus?: number;
+  readonly blinkBoostDuration?: number;
 }
 
 export const SKILLS_BY_ID: Record<SkillId, SkillDefinition> = {
@@ -78,6 +81,19 @@ export const SKILLS_BY_ID: Record<SkillId, SkillDefinition> = {
     shieldPulseRadius: 10.0,
     shieldPulseKnockback: 22,
   },
+  phase_blink: {
+    id: 'phase_blink',
+    racerId: 'racer-kaze',
+    name: 'Phase Blink',
+    shortDesc: 'Teleports +22m ahead, dodges orbs/mines & bursts out +8 m/s.',
+    cooldownSeconds: 9.0,
+    durationSeconds: 0.45,
+    colorHex: 0xf59e0b,
+    accentCss: '#f59e0b',
+    blinkDistanceMeters: 22.0,
+    blinkSpeedBonus: 8.0,
+    blinkBoostDuration: 0.6,
+  },
 };
 
 export const SKILL_BY_RACER_ID: Record<string, SkillDefinition> = {
@@ -85,4 +101,5 @@ export const SKILL_BY_RACER_ID: Record<string, SkillDefinition> = {
   'racer-nova': SKILLS_BY_ID.homing_orb,
   'racer-vex': SKILLS_BY_ID.shock_mine,
   'racer-aegis': SKILLS_BY_ID.pulse_shield,
+  'racer-kaze': SKILLS_BY_ID.phase_blink,
 };

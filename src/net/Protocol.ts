@@ -1,3 +1,4 @@
+import type { CharacterId, LineupTuple } from '../config/raceConfig.ts';
 import type { TrackId } from '../config/tracks.ts';
 import type { DriftTier } from '../sim/KartSim.ts';
 import type { RacePhase } from '../sim/RaceSim.ts';
@@ -9,11 +10,28 @@ export interface PlayerLobbyState {
   userId: string;
   name: string;
   slot: number;
+  characterId?: CharacterId;
   ready: boolean;
+}
+
+export interface LobbyClaimMsg {
+  characterId: CharacterId;
+  name?: string;
+  seq?: number;
+}
+
+export interface MatchSeat {
+  slot: number;
+  characterId: CharacterId;
+  userId: string | null;
+  name: string;
+  isHost: boolean;
+  connected: boolean;
 }
 
 export interface MatchSlotAssignment {
   slot: number;
+  characterId?: CharacterId;
   racerId: string;
   userId: string | null;
   displayName: string;
@@ -28,15 +46,20 @@ export interface MatchStanding {
   currentLap: number;
   finished: boolean;
   finishTime: number | null;
+  dnf?: boolean;
 }
 
 export interface MatchState {
   phase: MatchPhase;
   trackId: TrackId;
+  lineup?: LineupTuple;
+  lobbyVersion?: number;
   countdownTimer: number;
   goBannerTimer: number;
   raceElapsed: number;
+  finishCountdown: number | null;
   raceSeq: number;
+  seats?: MatchSeat[];
   slots: MatchSlotAssignment[];
   standings: MatchStanding[];
 }
@@ -107,16 +130,29 @@ export interface WirePulse {
   colorHex: number;
 }
 
+export interface WireBlink {
+  id: number;
+  x0: number;
+  y0: number;
+  z0: number;
+  x1: number;
+  y1: number;
+  z1: number;
+  colorHex: number;
+}
+
 export interface WorldSnapMsg {
   seq: number;
   phase: MatchPhase;
   countdownTimer: number;
   goBannerTimer: number;
   raceElapsed: number;
+  finishCountdown: number | null;
   bots: KartPoseMsg[];
   orbs: WireOrb[];
   mines: WireMine[];
   pulses: WirePulse[];
+  blinks?: WireBlink[];
   standings: MatchStanding[];
   cooldowns: number[];
 }
@@ -127,6 +163,7 @@ export type HitEventKind =
   | 'knockback'
   | 'shield_block'
   | 'dash_approved'
+  | 'blink_approved'
   | 'energy_pad';
 
 export interface HitEventMsg {
@@ -141,4 +178,11 @@ export interface HitEventMsg {
   speedFactor: number;
   hitCount: number;
   cooldownSeconds: number;
+  warpX?: number;
+  warpY?: number;
+  warpZ?: number;
+  warpYaw?: number;
+  originX?: number;
+  originY?: number;
+  originZ?: number;
 }

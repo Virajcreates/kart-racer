@@ -1,8 +1,13 @@
 import {
   COUNTDOWN_DURATION,
+  DEFAULT_LINEUP,
   GO_BANNER_DURATION,
+  normalizeLineup,
+  RACER_BY_CHARACTER_ID,
   RACER_ROSTER,
   TOTAL_LAPS,
+  type CharacterId,
+  type LineupTuple,
   type RacerProfile,
 } from '../config/raceConfig.ts';
 import { SKILLS_BY_ID } from '../config/skills.ts';
@@ -38,6 +43,8 @@ import {
   type Vec3,
 } from './TrackMath.ts';
 
+export const ONLINE_FINISH_COUNTDOWN_SECONDS = 15.0;
+
 export type RacePhase = 'countdown' | 'racing' | 'finished';
 
 export interface RacerEntry {
@@ -56,23 +63,28 @@ export interface RacerEntry {
   rank: number;
   finished: boolean;
   finishTime: number | null;
+  dnf: boolean;
 }
 
 export interface RaceState {
   track: TrackData;
-  readonly racers: readonly RacerEntry[];
+  lineup: LineupTuple;
+  readonly racers: RacerEntry[];
   readonly skillWorld: SkillWorldState;
   playerSlot: number;
   playerId: string;
+  isOnlineMatch: boolean;
   phase: RacePhase;
   countdownTimer: number;
   goBannerTimer: number;
   raceElapsed: number;
+  finishCountdown: number | null;
   finishedCount: number;
 }
 
 export interface OnlineSlotSpec {
   readonly slot: number;
+  readonly characterId?: CharacterId;
   readonly isBot: boolean;
   readonly isRemoteHuman: boolean;
   readonly userId: string | null;
@@ -119,9 +131,13 @@ function computeRaceProgress(
 export function createRaceState(
   track: TrackData,
   playerSlot = 0,
+  requestedLineup?: LineupTuple,
 ): RaceState {
-  const clampedSlot = Math.max(0, Math.min(RACER_ROSTER.length - 1, playerSlot));
-  const racers: RacerEntry[] = RACER_ROSTER.map((profile, idx) => {
+  const targetLen = requestedLineup ? Math.max(4, Math.min(5, requestedLineup.length)) : 4;
+  const lineup = normalizeLineup(requestedLineup, DEFAULT_LINEUP, targetLen);
+  const clampedSlot = Math.max(0, Math.min(lineup.length - 1, playerSlot));
+  const racers: RacerEntry[] = lineup.map((characterId, idx) => {
+    const profile = RACER_BY_CHARACTER_ID[characterId] ?? RACER_ROSTER[idx];
     const isBot = idx !== clampedSlot;
     const kart = createKartState(profile.id, track, idx);
     const aiState = createBotAIState(profile.id, kart.trackQuery.s);
@@ -141,19 +157,23 @@ export function createRaceState(
       rank: idx + 1,
       finished: false,
       finishTime: null,
+      dnf: false,
     };
   });
 
   const state: RaceState = {
     track,
+    lineup,
     racers,
     skillWorld: createSkillWorldState(),
     playerSlot: clampedSlot,
-    playerId: RACER_ROSTER[clampedSlot].id,
+    playerId: racers[clampedSlot].profile.id,
+    isOnlineMatch: false,
     phase: 'countdown',
     countdownTimer: COUNTDOWN_DURATION,
     goBannerTimer: 0,
     raceElapsed: 0,
+    finishCountdown: null,
     finishedCount: 0,
   };
 
@@ -167,6 +187,8 @@ export function configureOnlineSlots(
   localSlot: number,
 ): void {
   const clamped = Math.max(0, Math.min(state.racers.length - 1, localSlot));
+  state.isOnlineMatch = true;
+  state.finishCountdown = null;
   state.playerSlot = clamped;
   state.playerId = state.racers[clamped].profile.id;
 
@@ -244,80 +266,30 @@ export function resetRace(
   state: RaceState,
   nextPlayerSlot?: number,
   nextTrack?: TrackData,
+  nextLineup?: LineupTuple,
 ): void {
   if (nextTrack) {
     state.track = nextTrack;
   }
   const slot =
     nextPlayerSlot !== undefined ? nextPlayerSlot : state.playerSlot;
-  const fresh = createRaceState(state.track, slot);
+  const lineup = nextLineup
+    ? normalizeLineup(nextLineup, state.lineup, Math.max(4, Math.min(5, nextLineup.length)))
+    : state.lineup;
+  const fresh = createRaceState(state.track, slot, lineup);
+  state.lineup = fresh.lineup;
   state.playerSlot = fresh.playerSlot;
   state.playerId = fresh.playerId;
+  state.isOnlineMatch = false;
   state.phase = fresh.phase;
   state.countdownTimer = fresh.countdownTimer;
   state.goBannerTimer = fresh.goBannerTimer;
   state.raceElapsed = 0;
+  state.finishCountdown = null;
   state.finishedCount = 0;
   clearSkillWorld(state.skillWorld);
 
-  for (let i = 0; i < state.racers.length; i++) {
-    const target = state.racers[i];
-    const src = fresh.racers[i];
-    target.isBot = src.isBot;
-    target.isRemoteHuman = false;
-    target.remoteUserId = null;
-    target.displayName = src.displayName;
-
-    target.kart.pose = src.kart.pose;
-    target.kart.prevPose = src.kart.prevPose;
-    target.kart.velocity = src.kart.velocity;
-    target.kart.speed = 0;
-    target.kart.steerVisual = 0;
-    target.kart.wheelSpin = 0;
-    target.kart.isDrifting = false;
-    target.kart.driftDir = 0;
-    target.kart.driftCharge = 0;
-    target.kart.driftTier = 0;
-    target.kart.boostTimer = 0;
-    target.kart.boostBonusSpeed = 0;
-    target.kart.boostColorTier = 'none';
-    target.kart.hopVelY = 0;
-    target.kart.wasDriftPressed = false;
-    target.kart.wasSkillPressed = false;
-    target.kart.isOffRoad = src.kart.isOffRoad;
-    target.kart.onBoostPad = false;
-    target.kart.onEnergyPad = false;
-    target.kart.energyPadLockout = 0;
-    target.kart.energyPadHitThisTick = false;
-    target.kart.wallHitTimer = 0;
-    target.kart.skillCooldown = 0;
-    target.kart.dashTimer = 0;
-    target.kart.dashBonusSpeed = 0;
-    target.kart.shieldTimer = 0;
-    target.kart.spinoutTimer = 0;
-    target.kart.spinoutVisualAngle = 0;
-    target.kart.knockbackTimer = 0;
-    target.kart.lastValidT = src.kart.lastValidT;
-    target.kart.lastValidLateral = src.kart.lastValidLateral;
-    target.kart.wrongWayDist = 0;
-    target.kart.isWrongWay = false;
-    target.kart.wrongWayRespawnCount = 0;
-    target.kart.wrongWayRecoveryLockTimer = 0;
-    target.kart.trackQuery = src.kart.trackQuery;
-
-    target.aiState.lastProgressS = src.aiState.lastProgressS;
-    target.aiState.stallTimer = 0;
-    target.aiState.recoveryTimer = 0;
-
-    target.lastCheckpointPos = { ...src.kart.pose.position };
-    target.completedLaps = 0;
-    target.currentLap = 1;
-    target.nextCheckpoint = 1;
-    target.raceProgress = src.raceProgress;
-    target.rank = src.rank;
-    target.finished = false;
-    target.finishTime = null;
-  }
+  state.racers.splice(0, state.racers.length, ...fresh.racers);
 }
 
 export function consumeSkillEvents(state: RaceState): SkillEvent[] {
@@ -346,7 +318,9 @@ function checkCheckpointAdvance(
       entry.completedLaps += 1;
       if (entry.completedLaps >= TOTAL_LAPS) {
         entry.finished = true;
+        entry.dnf = false;
         entry.finishTime = state.raceElapsed;
+        entry.raceProgress = TOTAL_LAPS;
         state.finishedCount += 1;
         entry.rank = state.finishedCount;
       } else {
@@ -432,17 +406,51 @@ export function updateRankings(state: RaceState): void {
   }
 
   const ordered = [...state.racers].sort((a, b) => {
-    if (a.finished && b.finished) {
+    const aRealFinish = a.finished && !a.dnf;
+    const bRealFinish = b.finished && !b.dnf;
+    if (aRealFinish && bRealFinish) {
       return (a.finishTime ?? 0) - (b.finishTime ?? 0);
     }
-    if (a.finished) return -1;
-    if (b.finished) return 1;
+    if (aRealFinish) return -1;
+    if (bRealFinish) return 1;
     return b.raceProgress - a.raceProgress;
   });
 
   for (let i = 0; i < ordered.length; i++) {
     ordered[i].rank = i + 1;
   }
+}
+
+export function finalizeRemainingBotsForSolo(state: RaceState): void {
+  const trackLen = Math.max(100, state.track.totalLength);
+  for (const r of state.racers) {
+    if (r.finished) continue;
+    const remainingLaps = Math.max(0.01, TOTAL_LAPS - r.raceProgress);
+    const estSpeed = Math.max(24, r.profile.paceFactor * 36.5);
+    const estExtraSeconds = (remainingLaps * trackLen) / estSpeed;
+    r.finishTime = state.raceElapsed + Math.max(0.15, estExtraSeconds);
+    r.finished = true;
+    r.dnf = false;
+    state.finishedCount += 1;
+  }
+  updateRankings(state);
+}
+
+export function finalizeOnlineDnfRacers(state: RaceState): void {
+  for (const r of state.racers) {
+    if (r.finished) continue;
+    r.raceProgress = computeRaceProgress(
+      r.kart,
+      r.completedLaps,
+      r.nextCheckpoint,
+    );
+    r.dnf = true;
+    r.finished = true;
+    r.finishTime = null;
+  }
+  updateRankings(state);
+  state.phase = 'finished';
+  state.finishCountdown = 0;
 }
 
 export function getPlayerEntry(state: RaceState): RacerEntry {
@@ -531,6 +539,9 @@ export function stepRace(
       if (r.kart.shieldTimer > 0) {
         r.kart.shieldTimer = Math.max(0, r.kart.shieldTimer - dt);
       }
+      if (r.kart.phaseTimer > 0) {
+        r.kart.phaseTimer = Math.max(0, r.kart.phaseTimer - dt);
+      }
       if (r.kart.spinoutTimer > 0) {
         r.kart.spinoutTimer = Math.max(0, r.kart.spinoutTimer - dt);
       }
@@ -616,8 +627,27 @@ export function stepRace(
   resolveKartCollisions(state.racers);
   updateRankings(state);
 
-  const player = getPlayerEntry(state);
-  if (player.finished && state.phase === 'racing') {
-    state.phase = 'finished';
+  if (state.isOnlineMatch) {
+    if (state.phase === 'racing') {
+      if (state.finishedCount >= 1 && state.finishCountdown === null) {
+        state.finishCountdown = ONLINE_FINISH_COUNTDOWN_SECONDS;
+      } else if (state.finishCountdown !== null) {
+        state.finishCountdown = Math.max(0, state.finishCountdown - dt);
+      }
+
+      const allHumansFinished = state.racers.every((r) => r.isBot || r.finished);
+      if (
+        allHumansFinished ||
+        (state.finishCountdown !== null && state.finishCountdown <= 0)
+      ) {
+        finalizeOnlineDnfRacers(state);
+      }
+    }
+  } else {
+    const player = getPlayerEntry(state);
+    if (player.finished && state.phase === 'racing') {
+      finalizeRemainingBotsForSolo(state);
+      state.phase = 'finished';
+    }
   }
 }

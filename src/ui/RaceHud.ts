@@ -41,6 +41,7 @@ export class RaceHud {
   private readonly topRightEl: HTMLDivElement;
   private readonly rankBadgeEl: HTMLDivElement;
   private readonly rankValueEl: HTMLElement;
+  private readonly rankDenomEl: HTMLElement;
   private readonly standingsListEl: HTMLElement;
 
   private readonly speedoEl: HTMLDivElement;
@@ -52,6 +53,7 @@ export class RaceHud {
 
   private readonly bannerEl: HTMLDivElement;
   private readonly wrongWayEl: HTMLDivElement;
+  private readonly finishCountdownBannerEl: HTMLDivElement;
   private readonly alertPillEl: HTMLDivElement;
   private readonly muteToastEl: HTMLDivElement;
   private readonly speedLinesEl: HTMLDivElement;
@@ -73,14 +75,16 @@ export class RaceHud {
 
   private readonly resultsOverlayEl: HTMLDivElement;
   private readonly resultsTitleEl: HTMLElement;
+  private readonly resultsCountdownEl: HTMLDivElement;
   private readonly resultsBodyEl: HTMLElement;
   private readonly restartBtnEl: HTMLButtonElement;
   private readonly changeRacerBtnEl: HTMLButtonElement;
   private readonly exitTitleBtnEl: HTMLButtonElement;
 
   private hudVisible = false;
-  private lastPhase = '';
+  private resultsOpen = false;
   private lastRank = -1;
+  private lastRacerCount = -1;
   private lastLap = -1;
   private lastSkillId: SkillId | '' = '';
   private lastRespawnCount = 0;
@@ -144,7 +148,7 @@ export class RaceHud {
       <div class="position-badge" id="position-badge" data-rank="1">
         <div class="position-badge-inner">
           <span class="position-val" id="race-rank-val">1ST</span>
-          <span class="position-denom">/ 4</span>
+          <span class="position-denom" id="race-rank-denom">/ 5</span>
         </div>
       </div>
       <div class="race-standings" id="race-standings"></div>
@@ -231,6 +235,12 @@ export class RaceHud {
     this.wrongWayEl.style.display = 'none';
     this.hudLayerEl.appendChild(this.wrongWayEl);
 
+    // Top-center 15s Online Finish Countdown banner (for racers still on track)
+    this.finishCountdownBannerEl = document.createElement('div');
+    this.finishCountdownBannerEl.id = 'finish-countdown-banner';
+    this.finishCountdownBannerEl.style.display = 'none';
+    this.hudLayerEl.appendChild(this.finishCountdownBannerEl);
+
     // Top-center skill event alert pill
     this.alertPillEl = document.createElement('div');
     this.alertPillEl.id = 'skill-alert';
@@ -261,6 +271,7 @@ export class RaceHud {
         <div class="sheet-checker" aria-hidden="true"></div>
         <div class="results-sub">3-LAP GRAND PRIX FINISH</div>
         <h2 class="results-title" id="results-title">1ST PLACE!</h2>
+        <div class="results-countdown-pill" id="results-countdown-pill" style="display:none"></div>
         <div class="results-table" id="results-body"></div>
         <div class="results-actions">
           <button type="button" class="gp-hero-btn" id="results-restart"><span>RACE AGAIN <kbd>R</kbd></span></button>
@@ -270,6 +281,7 @@ export class RaceHud {
       </div>
     `;
     this.hudLayerEl.appendChild(this.resultsOverlayEl);
+    this.resultsCountdownEl = this.resultsOverlayEl.querySelector('#results-countdown-pill')!;
 
     this.lapValueEl = this.topLeftEl.querySelector('#race-lap-val')!;
     this.timeValueEl = this.topLeftEl.querySelector('#race-time-val')!;
@@ -277,6 +289,7 @@ export class RaceHud {
 
     this.rankBadgeEl = this.topRightEl.querySelector('#position-badge')!;
     this.rankValueEl = this.topRightEl.querySelector('#race-rank-val')!;
+    this.rankDenomEl = this.topRightEl.querySelector('#race-rank-denom')!;
     this.standingsListEl = this.topRightEl.querySelector('#race-standings')!;
 
     this.speedArcFgEl = this.speedoEl.querySelector('#speedo-arc-fg')!;
@@ -390,6 +403,8 @@ export class RaceHud {
         this.pushAlert('KNOCKED BACK!', 'warn', 1.5);
       } else if (ev.type === 'dash' && ev.racerId === playerId) {
         this.pushAlert('TURBO DASH!', 'good', 1.4);
+      } else if (ev.type === 'phase_blink' && ev.racerId === playerId) {
+        this.pushAlert('PHASE BLINK!', 'good', 1.2);
       } else if (ev.type === 'orb_hit' && ev.targetId === playerId) {
         this.pushAlert('HIT BY HOMING ORB!', 'warn', 1.6);
       } else if (ev.type === 'mine_hit' && ev.targetId === playerId) {
@@ -428,7 +443,7 @@ export class RaceHud {
   }
 
   public reset(): void {
-    this.lastPhase = '';
+    this.resultsOpen = false;
     this.lastRank = -1;
     this.lastLap = -1;
     this.lastRespawnCount = 0;
@@ -442,10 +457,14 @@ export class RaceHud {
     this.hitFlashTimer = 0;
     this.bannerEl.style.display = 'none';
     this.wrongWayEl.style.display = 'none';
+    this.finishCountdownBannerEl.style.display = 'none';
     this.alertPillEl.style.display = 'none';
     this.speedLinesEl.style.opacity = '0';
     this.hitFlashEl.style.opacity = '0';
+    this.resultsCountdownEl.style.display = 'none';
     this.resultsOverlayEl.style.display = 'none';
+    this.restartBtnEl.disabled = false;
+    this.changeRacerBtnEl.disabled = false;
   }
 
   private drawMinimap(state: Readonly<RaceState>): void {
@@ -650,6 +669,11 @@ export class RaceHud {
                 ? '0.5'
                 : '0.36';
 
+    if (state.racers.length !== this.lastRacerCount) {
+      this.lastRacerCount = state.racers.length;
+      this.rankDenomEl.textContent = `/ ${state.racers.length}`;
+    }
+
     // Update oversized metallic Position badge with scale pulse on overtake
     if (player.rank !== this.lastRank) {
       const improved = this.lastRank !== -1 && player.rank < this.lastRank;
@@ -759,7 +783,7 @@ export class RaceHud {
       }
 
       const cd = kart.skillCooldown;
-      const isActive = kart.dashTimer > 0 || kart.shieldTimer > 0;
+      const isActive = kart.dashTimer > 0 || kart.shieldTimer > 0 || kart.phaseTimer > 0;
       const ready = cd <= 0;
 
       this.skillWidgetEl.classList.toggle('is-ready', ready && !isActive);
@@ -771,9 +795,14 @@ export class RaceHud {
       this.skillRingCircleEl.style.strokeDashoffset = offset.toFixed(2);
 
       if (isActive) {
-        const activeRem = Math.max(kart.dashTimer, kart.shieldTimer);
+        const activeRem = Math.max(kart.dashTimer, kart.shieldTimer, kart.phaseTimer);
         this.skillTimerBadgeEl.textContent = `${activeRem.toFixed(1)}S`;
-        this.skillSubEl.textContent = kart.dashTimer > 0 ? 'DASH ACTIVE!' : 'SHIELD ACTIVE!';
+        this.skillSubEl.textContent =
+          kart.dashTimer > 0
+            ? 'DASH ACTIVE!'
+            : kart.phaseTimer > 0
+              ? 'PHASE BLINK!'
+              : 'SHIELD ACTIVE!';
       } else if (ready) {
         this.skillTimerBadgeEl.textContent = 'READY';
         this.skillSubEl.innerHTML = '<kbd>SHIFT</kbd> / <kbd>E</kbd> READY!';
@@ -789,9 +818,22 @@ export class RaceHud {
     }
     this.lastRespawnCount = kart.wrongWayRespawnCount;
 
-    const showWrongWay = state.phase === 'racing' && kart.isWrongWay;
+    const showWrongWay = state.phase === 'racing' && !player.finished && kart.isWrongWay;
     this.wrongWayEl.style.display = showWrongWay ? 'block' : 'none';
     this.wrongWayEl.classList.toggle('is-reduced-motion', this.reducedMotion);
+
+    const showFinishCountdown =
+      state.isOnlineMatch &&
+      state.phase === 'racing' &&
+      !player.finished &&
+      state.finishCountdown !== null;
+    if (showFinishCountdown) {
+      const secs = Math.max(0, Math.ceil(state.finishCountdown ?? 0));
+      this.finishCountdownBannerEl.innerHTML = `<span>FINISH IN ${secs}S!</span>`;
+      this.finishCountdownBannerEl.style.display = 'block';
+    } else {
+      this.finishCountdownBannerEl.style.display = 'none';
+    }
 
     // Incoming Homing Orb warning check
     let incomingOrb = false;
@@ -824,14 +866,14 @@ export class RaceHud {
     // Standings strip
     const sorted = [...state.racers].sort((a, b) => a.rank - b.rank);
     const standingsSig = sorted
-      .map((r) => `${r.profile.id}:${r.rank}:${r.currentLap}:${r.finished ? 1 : 0}`)
+      .map((r) => `${r.profile.id}:${r.rank}:${r.currentLap}:${r.finished ? 1 : 0}:${r.dnf ? 1 : 0}`)
       .join('|');
     if (standingsSig !== this.lastStandingsSig) {
       this.lastStandingsSig = standingsSig;
       this.standingsListEl.innerHTML = sorted
         .map((r) => {
           const isYou = r.profile.id === state.playerId;
-          const lapText = r.finished ? 'FIN' : `L${r.currentLap}`;
+          const lapText = r.dnf ? 'DNF' : r.finished ? 'FIN' : `L${r.currentLap}`;
           return `
             <div class="standing-row ${isYou ? 'is-you' : ''}" style="--row-accent:${hexToCss(r.profile.colorHex)}">
               <span class="standing-rank">${r.rank}</span>
@@ -874,40 +916,65 @@ export class RaceHud {
       }
     }
 
-    // Finish overlay
-    if (state.phase !== this.lastPhase) {
-      this.lastPhase = state.phase;
-      if (state.phase === 'finished') {
-        this.resultsOverlayEl.style.display = 'flex';
-        this.resultsTitleEl.textContent =
-          player.rank === 1
-            ? '1ST PLACE — VICTORY!'
-            : `${formatOrdinal(player.rank)} PLACE`;
-        this.resultsTitleEl.dataset.rank = String(player.rank);
-        if (this.restartBtnEl.style.display !== 'none') {
-          this.restartBtnEl.focus();
-        } else {
-          this.changeRacerBtnEl.focus();
-        }
+    // Finish overlay (opens immediately when local player crosses Lap 3 OR race finishes)
+    const shouldShowResults = player.finished || state.phase === 'finished';
+    if (shouldShowResults && !this.resultsOpen) {
+      this.resultsOpen = true;
+      this.resultsOverlayEl.style.display = 'flex';
+      if (this.restartBtnEl.style.display !== 'none' && !this.restartBtnEl.disabled) {
+        this.restartBtnEl.focus();
       } else {
-        this.resultsOverlayEl.style.display = 'none';
+        this.changeRacerBtnEl.focus();
       }
+    } else if (!shouldShowResults && this.resultsOpen) {
+      this.resultsOpen = false;
+      this.resultsOverlayEl.style.display = 'none';
     }
 
-    if (state.phase === 'finished') {
+    if (shouldShowResults) {
+      this.resultsTitleEl.textContent = player.dnf
+        ? `${formatOrdinal(player.rank)} PLACE — DNF`
+        : player.rank === 1
+          ? '1ST PLACE — VICTORY!'
+          : `${formatOrdinal(player.rank)} PLACE`;
+      this.resultsTitleEl.dataset.rank = String(player.rank);
+
+      const waitingOnline = state.isOnlineMatch && state.phase !== 'finished';
+      if (waitingOnline) {
+        const secs =
+          state.finishCountdown !== null
+            ? Math.max(0, Math.ceil(state.finishCountdown))
+            : 15;
+        this.resultsCountdownEl.textContent = `FINISHING IN ${secs}S — FRIENDS STILL ON TRACK`;
+        this.resultsCountdownEl.style.display = 'inline-flex';
+      } else {
+        this.resultsCountdownEl.style.display = 'none';
+      }
+
+      const lockHostActions = this.netRole === 'host' && waitingOnline;
+      this.restartBtnEl.disabled = lockHostActions;
+      this.changeRacerBtnEl.disabled = lockHostActions;
+
       const resultsSig = sorted
-        .map((r) => `${r.profile.id}:${r.rank}:${r.finishTime !== null ? r.finishTime.toFixed(2) : 'R'}`)
+        .map(
+          (r) =>
+            `${r.profile.id}:${r.rank}:${r.dnf ? 'D' : r.finishTime !== null ? r.finishTime.toFixed(2) : 'R'}`,
+        )
         .join('|');
       if (resultsSig !== this.lastResultsSig) {
         this.lastResultsSig = resultsSig;
         this.resultsBodyEl.innerHTML = sorted
           .map((r) => {
             const isYou = r.profile.id === state.playerId;
-            const timeStr =
-              r.finishTime !== null ? formatRaceTime(r.finishTime) : 'RACING...';
+            const timeStr = r.dnf
+              ? 'DNF'
+              : r.finishTime !== null
+                ? formatRaceTime(r.finishTime)
+                : 'RACING...';
+            const statusClass = r.dnf ? 'is-dnf' : r.finishTime === null ? 'is-racing' : '';
             const tag = isYou ? ' (YOU)' : r.isBot ? '' : ' (ONLINE)';
             return `
-              <div class="result-row ${isYou ? 'is-you' : ''}" data-rank="${r.rank}">
+              <div class="result-row ${isYou ? 'is-you' : ''} ${statusClass}" data-rank="${r.rank}">
                 <span class="result-rank">${formatOrdinal(r.rank)}</span>
                 <span class="standing-dot" style="background:${hexToCss(r.profile.colorHex)}"></span>
                 <span class="result-name">${r.displayName}${tag}</span>
@@ -918,7 +985,6 @@ export class RaceHud {
           .join('');
       }
     }
-    void this.netRole;
     void this.humanCount;
   }
 

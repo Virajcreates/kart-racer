@@ -590,6 +590,34 @@ def build_wheel_object(
             rot_deg=(0.0, 90.0 * sign, 0.0),
             mat_idx=1,
         )
+    elif style == "kaze":
+        # 6-spoke JDM cyber-drift star + glowing amber rim lip ring + center-lock
+        for k in range(3):
+            mb.add_box(
+                (0.042, 0.044, rim_r * 1.82),
+                center=(hub_x, 0.0, 0.0),
+                rot_deg=(k * 60.0, 0.0, 0.0),
+                mat_idx=1,
+                bevel=0.006,
+            )
+        mb.add_torus_ring(
+            rim_r * 0.92,
+            0.022,
+            major_segs=14,
+            minor_segs=6,
+            center=(hub_x + sign * 0.006, 0.0, 0.0),
+            rot_deg=(0.0, 90.0, 0.0),
+            mat_idx=1,
+        )
+        mb.add_cylinder(
+            rim_r * 0.30,
+            rim_r * 0.22,
+            0.052,
+            segments=8,
+            center=(hub_x + sign * 0.016, 0.0, 0.0),
+            rot_deg=(0.0, 90.0 * sign, 0.0),
+            mat_idx=1,
+        )
     else:  # aegis
         # Heavy armored hexagon hub plate
         mb.add_cylinder(
@@ -771,6 +799,41 @@ def build_driver_object(
             mat_idx=2,
             bevel=0.005,
         )
+    elif style == "kaze":
+        # Street-samurai kabuto-inspired aero helmet + sharp glowing gold visor + samurai V-crest
+        mb.add_uv_sphere(
+            0.20, u_segments=14, v_segments=10, scale=(0.95, 1.06, 0.96), center=hc, mat_idx=1
+        )
+        # Flared kabuto neck/cheek side guards
+        for side in (-1.0, 1.0):
+            mb.add_tapered_box(
+                (0.055, 0.16),
+                (0.045, 0.12),
+                0.22,
+                center=(side * 0.185, -0.01, 0.54),
+                rot_deg=(12.0, side * -16.0, 0.0),
+                mat_idx=1,
+                bevel=0.01,
+            )
+        # Sharp glowing amber-gold samurai visor slit
+        mb.add_box(
+            (0.27, 0.12, 0.062),
+            center=(0.0, 0.215, 0.575),
+            rot_deg=(-6.0, 0.0, 0.0),
+            mat_idx=2,
+            bevel=0.008,
+        )
+        # Glowing gold Kuwagata samurai brow V-crest
+        for side in (-1.0, 1.0):
+            mb.add_tapered_box(
+                (0.036, 0.055),
+                (0.014, 0.022),
+                0.21,
+                center=(side * 0.10, 0.13, 0.74),
+                rot_deg=(-22.0, side * -32.0, 0.0),
+                mat_idx=2,
+                bevel=0.004,
+            )
     else:  # aegis
         # Tactical armored helmet + brow shield + glowing emerald tactical slit visor
         mb.add_uv_sphere(
@@ -1558,6 +1621,224 @@ def build_aegis(collection: bpy.types.Collection) -> tuple[list[bpy.types.Object
 # Export, GLB Verification, & EEVEE 2x2 Contact Sheet
 # ---------------------------------------------------------------------------
 
+def build_kaze(collection: bpy.types.Collection) -> tuple[list[bpy.types.Object], list[tuple[float, float, float]]]:
+    """Kaze (Obsidian/Electric Amber): JDM cyber-drift coupe, wide rear fenders, ducktail spoiler."""
+    mat_primary = make_pbr_material(
+        "M_Kaze_Obsidian", 0x141824, metallic=0.20, roughness=0.62, coat_weight=0.14
+    )
+    mat_trim = make_pbr_material(
+        "M_Kaze_Amber",
+        0xF59E0B,
+        metallic=0.55,
+        roughness=0.24,
+        coat_weight=0.35,
+        emission_hex=0xD97706,
+        emission_strength=0.22,
+    )
+    mat_chassis = make_pbr_material(
+        "M_Kaze_Carbon", 0x1E222E, metallic=0.45, roughness=0.50
+    )
+    mat_glow = make_pbr_material(
+        "M_Kaze_Glow",
+        0xFBBF24,
+        metallic=0.25,
+        roughness=0.22,
+        emission_hex=0xF59E0B,
+        emission_strength=1.8,
+    )
+    mat_rim = make_pbr_material(
+        "M_Kaze_Rim",
+        0xF59E0B,
+        metallic=0.52,
+        roughness=0.22,
+        emission_hex=0xF59E0B,
+        emission_strength=0.55,
+    )
+    mat_tire = make_pbr_material("M_Kaze_Tire", 0x12141A, metallic=0.0, roughness=0.86)
+    mat_suit = make_pbr_material("M_Kaze_Suit", 0x1A1F2E, metallic=0.08, roughness=0.58)
+    mat_helmet = make_pbr_material(
+        "M_Kaze_Helmet", 0x141824, metallic=0.22, roughness=0.42, coat_weight=0.28
+    )
+    mat_visor = make_pbr_material(
+        "M_Kaze_Visor",
+        0xFBBF24,
+        metallic=0.65,
+        roughness=0.12,
+        emission_hex=0xF59E0B,
+        emission_strength=1.4,
+    )
+
+    mb = MeshBuilder([mat_primary, mat_trim, mat_chassis, mat_glow])
+
+    # Carbon floor pan undertray
+    mb.add_box((1.06, 1.92, 0.075), center=(0.0, -0.04, 0.19), mat_idx=2, bevel=0.014)
+
+    # Low-slung JDM cyber-drift coupe fastback body
+    mb.add_loft(
+        [
+            (-1.02, 0.44, 0.20, 0.68, 0.92),
+            (-0.42, 0.46, 0.20, 0.62, 0.96),
+            (0.32, 0.36, 0.20, 0.60, 0.88),
+            (0.88, 0.25, 0.20, 0.58, 0.82),
+            (1.22, 0.14, 0.20, 0.54, 0.72),
+        ],
+        mat_idx=0,
+        bevel=0.025,
+    )
+
+    # Aggressive front chin splitter + electric amber lip + side drift canards
+    mb.add_box((1.42, 0.30, 0.055), center=(0.0, 1.12, 0.185), mat_idx=2, bevel=0.012)
+    mb.add_box((1.36, 0.11, 0.048), center=(0.0, 1.24, 0.195), mat_idx=1, bevel=0.008)
+    for side in (-1.0, 1.0):
+        mb.add_box(
+            (0.06, 0.24, 0.16),
+            center=(side * 0.71, 1.10, 0.245),
+            rot_deg=(0.0, side * -12.0, 0.0),
+            mat_idx=1,
+            bevel=0.008,
+        )
+        # Dual glowing amber cyber-headlight slash bars anchored cleanly into nosecone
+        mb.add_box(
+            (0.24, 0.14, 0.065),
+            center=(side * 0.34, 1.01, 0.275),
+            rot_deg=(12.0, 0.0, side * -16.0),
+            mat_idx=3,
+            bevel=0.008,
+        )
+
+    # Center hood power dome & twin glowing amber cyber-vents
+    mb.add_tapered_box(
+        (0.38, 0.08),
+        (0.26, 0.06),
+        0.72,
+        center=(0.0, 0.74, 0.415),
+        rot_deg=(-12.0, 0.0, 0.0),
+        mat_idx=2,
+        bevel=0.012,
+    )
+    for side in (-1.0, 1.0):
+        mb.add_box(
+            (0.065, 0.40, 0.045),
+            center=(side * 0.24, 0.76, 0.395),
+            rot_deg=(-12.0, 0.0, 0.0),
+            mat_idx=3,
+            bevel=0.006,
+        )
+
+    # Electric amber-gold aero side skirts + upturned drift blades
+    for side in (-1.0, 1.0):
+        mb.add_box(
+            (0.18, 1.08, 0.09),
+            center=(side * 0.60, -0.02, 0.23),
+            mat_idx=1,
+            bevel=0.014,
+        )
+        mb.add_box(
+            (0.065, 0.36, 0.17),
+            center=(side * 0.70, -0.34, 0.29),
+            rot_deg=(0.0, side * -10.0, 0.0),
+            mat_idx=1,
+            bevel=0.008,
+        )
+
+    # Muscular flared JDM widebody rear fenders + amber accent trim
+    for side in (-1.0, 1.0):
+        mb.add_tapered_box(
+            (0.30, 0.34),
+            (0.24, 0.28),
+            0.70,
+            center=(side * 0.56, -0.68, 0.43),
+            mat_idx=0,
+            bevel=0.025,
+        )
+        mb.add_box(
+            (0.08, 0.44, 0.05),
+            center=(side * 0.70, -0.68, 0.49),
+            mat_idx=1,
+            bevel=0.008,
+        )
+
+    # Rear coupe deck + sharp upturned JDM ducktail drift spoiler + dual amber tailbars
+    mb.add_tapered_box(
+        (0.76, 0.34),
+        (0.64, 0.28),
+        0.50,
+        center=(0.0, -0.74, 0.515),
+        mat_idx=0,
+        bevel=0.022,
+    )
+    mb.add_tapered_box(
+        (1.30, 0.09),
+        (1.36, 0.07),
+        0.34,
+        center=(0.0, -1.03, 0.70),
+        rot_deg=(-36.0, 0.0, 0.0),
+        mat_idx=0,
+        bevel=0.014,
+    )
+    # Amber ducktail gurney lip + side end-tabs
+    mb.add_box(
+        (1.32, 0.075, 0.075),
+        center=(0.0, -1.115, 0.845),
+        rot_deg=(-36.0, 0.0, 0.0),
+        mat_idx=1,
+        bevel=0.008,
+    )
+    for side in (-1.0, 1.0):
+        mb.add_box(
+            (0.06, 0.28, 0.20),
+            center=(side * 0.695, -1.04, 0.725),
+            rot_deg=(-20.0, 0.0, 0.0),
+            mat_idx=1,
+            bevel=0.008,
+        )
+        # Rear JDM cyber taillight bar
+        mb.add_box(
+            (0.32, 0.08, 0.065),
+            center=(side * 0.36, -1.00, 0.46),
+            mat_idx=3,
+            bevel=0.008,
+        )
+
+    # Rear carbon diffuser + dual angled JDM titanium/amber blast-pipe exhausts
+    mb.add_box((0.92, 0.22, 0.12), center=(0.0, -0.96, 0.22), mat_idx=2, bevel=0.012)
+    exhaust_tips = []
+    for side in (-1.0, 1.0):
+        mb.add_cylinder(
+            0.09,
+            0.078,
+            0.34,
+            segments=10,
+            center=(side * 0.26, -1.05, 0.38),
+            rot_deg=(72.0, 0.0, side * 8.0),
+            mat_idx=2,
+        )
+        mb.add_cylinder(
+            0.070,
+            0.070,
+            0.06,
+            segments=10,
+            center=(side * 0.28, -1.21, 0.43),
+            rot_deg=(72.0, 0.0, side * 8.0),
+            mat_idx=3,
+        )
+        exhaust_tips.append((side * 0.28, -1.25, 0.44))
+
+    add_common_cockpit_and_axles(mb, mat_chassis=2, mat_trim=1)
+    body_obj = mb.build_object("Kart_Body", collection, sharp_angle_deg=38.0)
+
+    driver_obj = build_driver_object(
+        collection, (0.0, -0.08, 0.44), mat_suit, mat_helmet, mat_visor, "kaze"
+    )
+    wheels = [
+        build_wheel_object("Wheel_FL", collection, (-0.74, 0.78, 0.28), 0.28, 0.25, mat_tire, mat_rim, True, "kaze"),
+        build_wheel_object("Wheel_FR", collection, (0.74, 0.78, 0.28), 0.28, 0.25, mat_tire, mat_rim, False, "kaze"),
+        build_wheel_object("Wheel_RL", collection, (-0.80, -0.72, 0.30), 0.30, 0.30, mat_tire, mat_rim, True, "kaze"),
+        build_wheel_object("Wheel_RR", collection, (0.80, -0.72, 0.30), 0.30, 0.30, mat_tire, mat_rim, False, "kaze"),
+    ]
+    return [body_obj, driver_obj, *wheels], exhaust_tips
+
+
 def add_exhaust_empties(
     collection: bpy.types.Collection,
     tips: list[tuple[float, float, float]],
@@ -1713,12 +1994,27 @@ def main() -> None:
     OUT_BLEND_DIR.mkdir(parents=True, exist_ok=True)
     OUT_GLB_DIR.mkdir(parents=True, exist_ok=True)
 
-    builders = {
+    all_builders = {
         "apex": build_apex,
         "nova": build_nova,
         "vex": build_vex,
         "aegis": build_aegis,
+        "kaze": build_kaze,
     }
+
+    only_target: str | None = None
+    if "--only" in sys.argv:
+        idx = sys.argv.index("--only")
+        if idx + 1 < len(sys.argv):
+            only_target = sys.argv[idx + 1].strip().lower()
+            if only_target not in all_builders:
+                raise ValueError(f"Unknown --only kart '{only_target}'. Valid: {list(all_builders)}")
+
+    builders = (
+        {only_target: all_builders[only_target]}
+        if only_target
+        else {k: all_builders[k] for k in ("apex", "nova", "vex", "aegis")}
+    )
 
     report: dict[str, dict] = {}
     cell_paths: list[Path] = []
@@ -1777,10 +2073,14 @@ def main() -> None:
             round(max(p.z for p in pts) - min(p.z for p in pts), 3),
         )
 
-        # Render studio EEVEE cell for 2x2 contact sheet
-        cell_png = OUT_BLEND_DIR / f"_cell_{kart_id}.png"
-        render_eevee_view(kart_id, mesh_objs, cell_png)
-        cell_paths.append(cell_png)
+        # Render studio EEVEE preview
+        if only_target:
+            cell_png = OUT_BLEND_DIR / f"{kart_id}_preview.png"
+            render_eevee_view(kart_id, mesh_objs, cell_png, res_x=960, res_y=720)
+        else:
+            cell_png = OUT_BLEND_DIR / f"_cell_{kart_id}.png"
+            render_eevee_view(kart_id, mesh_objs, cell_png)
+            cell_paths.append(cell_png)
 
         # Export clean GLB (NO Draco dependency, Y-up, modifiers applied)
         for o in sc.objects:
@@ -1829,13 +2129,16 @@ def main() -> None:
             "nodes": summary["nodes"],
         }
 
-    # Compose 2x2 studio contact sheet
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    preview_path = OUT_BLEND_DIR / "karts_preview.png"
-    compose_contact_sheet(cell_paths, preview_path)
-    for cp in cell_paths:
-        if cp.exists():
-            cp.unlink()
+    if not only_target:
+        # Compose 2x2 studio contact sheet
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        preview_path = OUT_BLEND_DIR / "karts_preview.png"
+        compose_contact_sheet(cell_paths, preview_path)
+        for cp in cell_paths:
+            if cp.exists():
+                cp.unlink()
+    else:
+        preview_path = OUT_BLEND_DIR / f"{only_target}_preview.png"
 
     print("@@JSON@@" + json.dumps({"ok": True, "preview": str(preview_path), "karts": report}, indent=2))
 

@@ -1,5 +1,11 @@
 import type { AudioEngine } from '../audio/AudioEngine.ts';
-import { RACER_ROSTER } from '../config/raceConfig.ts';
+import {
+  characterIdFromRacerId,
+  DEFAULT_LINEUP,
+  RACER_BY_CHARACTER_ID,
+  RACER_ROSTER,
+  type CharacterId,
+} from '../config/raceConfig.ts';
 import type { SettingsStore } from '../config/settings.ts';
 import { SKILL_BY_RACER_ID } from '../config/skills.ts';
 import { TRACK_CATALOG, type TrackId } from '../config/tracks.ts';
@@ -29,7 +35,7 @@ export interface LobbyCallbacks {
   readonly onCreateRoom: (playerName: string) => Promise<void>;
   readonly onJoinRoom: (roomId: string, playerName: string) => Promise<void>;
   readonly onSelectTrack: (trackId: TrackId) => void;
-  readonly onSelectSlot: (slot: number) => void;
+  readonly onSelectCharacter: (characterId: CharacterId) => void;
   readonly onToggleReady: () => void;
   readonly onStartOnlineRace: () => void;
   readonly onLeaveRoom: () => void;
@@ -52,6 +58,7 @@ export class LobbyUI implements GameScreen {
   private readonly roomCodeTextEl: HTMLElement;
   private readonly copyInviteBtnEl: HTMLButtonElement;
   private readonly roomTrackBarEl: HTMLDivElement;
+  private readonly charPickerBarEl: HTMLDivElement;
   private readonly slotsGridEl: HTMLDivElement;
   private readonly roomErrorEl: HTMLDivElement;
   private readonly readyBtnEl: HTMLButtonElement;
@@ -63,6 +70,8 @@ export class LobbyUI implements GameScreen {
   private readonly callbacks: LobbyCallbacks;
   private visible = false;
   private mode: 'menu' | 'room' = 'menu';
+  private pendingCharacterClaim: CharacterId | null = null;
+  private pendingClaimAtMs = 0;
 
   constructor(
     container: HTMLElement,
@@ -127,6 +136,7 @@ export class LobbyUI implements GameScreen {
           </div>
 
           <div class="room-track-bar" id="room-track-bar"></div>
+          <div class="lobby-char-bar" id="lobby-char-bar"></div>
           <div class="room-slots-grid" id="room-slots-grid"></div>
           <div class="lobby-error" id="lobby-room-error" style="display:none"></div>
 
@@ -155,6 +165,7 @@ export class LobbyUI implements GameScreen {
     this.roomCodeTextEl = this.root.querySelector('#room-code-text')!;
     this.copyInviteBtnEl = this.root.querySelector('#btn-copy-invite')!;
     this.roomTrackBarEl = this.root.querySelector('#room-track-bar')!;
+    this.charPickerBarEl = this.root.querySelector('#lobby-char-bar')!;
     this.slotsGridEl = this.root.querySelector('#room-slots-grid')!;
     this.roomErrorEl = this.root.querySelector('#lobby-room-error')!;
     this.readyBtnEl = this.root.querySelector('#btn-ready-toggle')!;
@@ -269,12 +280,14 @@ export class LobbyUI implements GameScreen {
 
   public onExit(): void {
     this.visible = false;
+    this.pendingCharacterClaim = null;
     this.root.style.display = 'none';
   }
 
   public showMenu(): void {
     this.visible = true;
     this.mode = 'menu';
+    this.pendingCharacterClaim = null;
     this.nameInputEl.value = this.settingsStore.get().playerName;
     this.root.style.display = 'flex';
     this.menuViewEl.style.display = 'block';
@@ -290,6 +303,7 @@ export class LobbyUI implements GameScreen {
   public showRoom(role: NetRole, roomId: string, inviteUrl: string): void {
     this.visible = true;
     this.mode = 'room';
+    this.pendingCharacterClaim = null;
     this.root.style.display = 'flex';
     this.menuViewEl.style.display = 'none';
     this.roomViewEl.style.display = 'block';
@@ -320,13 +334,16 @@ export class LobbyUI implements GameScreen {
     this.onExit();
   }
 
-  public showError(msg: string): void {
+  public showError(msg: string, isWarning = false): void {
     const el = this.mode === 'menu' ? this.menuErrorEl : this.roomErrorEl;
     el.textContent = msg;
+    el.classList.toggle('is-warning', isWarning);
     el.style.display = 'block';
   }
 
   public clearError(): void {
+    this.menuErrorEl.classList.remove('is-warning');
+    this.roomErrorEl.classList.remove('is-warning');
     this.menuErrorEl.style.display = 'none';
     this.roomErrorEl.style.display = 'none';
   }
@@ -370,13 +387,28 @@ export class LobbyUI implements GameScreen {
       }
     }
 
-    const slots = match?.slots ?? RACER_ROSTER.map((r, idx) => ({
-      slot: idx,
-      racerId: r.id,
-      userId: null,
-      displayName: `${r.name} (Bot)`,
-      isBot: true,
-    }));
+    const seats =
+      match?.seats && match.seats.length > 0
+        ? match.seats
+        : (match?.slots ??
+            DEFAULT_LINEUP.map((cid, idx) => {
+              const r = RACER_BY_CHARACTER_ID[cid];
+              return {
+                slot: idx,
+                characterId: cid,
+                racerId: r.id,
+                userId: null,
+                displayName: `${r.name} (Bot)`,
+                isBot: true,
+              };
+            })).map((s, idx) => ({
+            slot: s.slot,
+            characterId: s.characterId ?? characterIdFromRacerId(s.racerId),
+            userId: s.userId,
+            name: s.displayName,
+            isHost: !s.isBot && idx === 0,
+            connected: !s.isBot && Boolean(s.userId),
+          }));
 
     const selfPlayer = players[selfUserId];
     if (role === 'guest' && selfPlayer) {
@@ -384,30 +416,89 @@ export class LobbyUI implements GameScreen {
       this.readyBtnEl.classList.toggle('is-ready-active', selfPlayer.ready);
     }
 
-    const hostUserId = match?.slots.find((s) => !s.isBot)?.userId ?? null;
+    const selfSeat = seats.find((s) => s.userId === selfUserId && s.connected);
+    const confirmedSelfCharId: CharacterId =
+      selfSeat?.characterId ?? selfPlayer?.characterId ?? 'apex';
 
-    this.slotsGridEl.innerHTML = slots
-      .map((slotEntry) => {
-        const racer = RACER_ROSTER[slotEntry.slot];
+    const claimedByOther = new Map<CharacterId, string>();
+    for (const s of seats) {
+      if (s.connected && s.userId && s.userId !== selfUserId) {
+        claimedByOther.set(s.characterId, s.name);
+      }
+    }
+
+    if (
+      this.pendingCharacterClaim &&
+      (confirmedSelfCharId === this.pendingCharacterClaim ||
+        claimedByOther.has(this.pendingCharacterClaim) ||
+        performance.now() - this.pendingClaimAtMs > 1800)
+    ) {
+      this.pendingCharacterClaim = null;
+    }
+
+    const effectiveSelfCharId = this.pendingCharacterClaim ?? confirmedSelfCharId;
+
+    this.charPickerBarEl.innerHTML = `
+      <div class="setup-section-label">SELECT YOUR RACER (5 ROSTER &rarr; 4 GRID SEATS)</div>
+      <div class="lobby-char-picker">
+        ${RACER_ROSTER.map((r) => {
+          const skill = SKILL_BY_RACER_ID[r.id];
+          const colorCss = hexToCss(r.colorHex);
+          const isMine = r.characterId === effectiveSelfCharId;
+          const isPending =
+            this.pendingCharacterClaim === r.characterId &&
+            confirmedSelfCharId !== r.characterId;
+          const ownerName = claimedByOther.get(r.characterId);
+          const isTaken = Boolean(ownerName);
+          return `
+            <button type="button" class="lobby-char-pill ${isMine ? 'is-selected' : ''} ${isPending ? 'is-pending' : ''} ${isTaken ? 'is-taken' : ''}" data-char="${r.characterId}" style="--racer-accent:${colorCss}" ${isMine || isTaken ? 'disabled' : ''}>
+              <span class="lobby-pill-inner">
+                <span class="gp-swatch" style="background:${colorCss}"></span>
+                <span class="lobby-pill-name">${r.name.toUpperCase()}</span>
+                <span class="lobby-pill-skill" style="color:${skill.accentCss}">${getSkillIconSvg(skill.id, 13)}</span>
+              </span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+    const charBtns = this.charPickerBarEl.querySelectorAll<HTMLButtonElement>('.lobby-char-pill');
+    for (const cb of charBtns) {
+      cb.addEventListener('click', () => {
+        this.audio.playUiToggle();
+        const cid = (cb.dataset.char ?? 'apex') as CharacterId;
+        this.pendingCharacterClaim = cid;
+        this.pendingClaimAtMs = performance.now();
+        for (const otherBtn of charBtns) {
+          otherBtn.classList.toggle('is-selected', otherBtn === cb);
+        }
+        this.callbacks.onSelectCharacter(cid);
+      });
+    }
+
+    this.slotsGridEl.innerHTML = seats
+      .map((seatEntry) => {
+        const cid = seatEntry.characterId;
+        const racer = RACER_BY_CHARACTER_ID[cid] ?? RACER_ROSTER[0];
         const skill = SKILL_BY_RACER_ID[racer.id];
         const colorCss = hexToCss(racer.colorHex);
-        const isSelf = slotEntry.userId === selfUserId;
-        const occupant = slotEntry.userId ? players[slotEntry.userId] : undefined;
-        const isBot = slotEntry.isBot || !slotEntry.userId;
+        const isSelf = Boolean(seatEntry.userId && seatEntry.userId === selfUserId && seatEntry.connected);
+        const occupant = seatEntry.userId ? players[seatEntry.userId] : undefined;
+        const isBot = !seatEntry.connected || !seatEntry.userId;
         const roleTag = isBot
           ? '<span class="slot-role-badge is-bot">AI BOT</span>'
-          : slotEntry.userId === hostUserId && role === 'host' && isSelf
+          : seatEntry.isHost
             ? '<span class="slot-role-badge is-host">HOST</span>'
             : isSelf
-              ? `<span class="slot-role-badge is-self">${role === 'host' ? 'HOST' : 'YOU'}</span>`
+              ? '<span class="slot-role-badge is-self">YOU</span>'
               : `<span class="slot-role-badge is-guest">${occupant?.ready ? 'READY' : 'GUEST'}</span>`;
 
         const occupantLabel = isSelf
-          ? escapeHtml(slotEntry.displayName)
-          : slotEntry.userId
-            ? escapeHtml(slotEntry.displayName)
+          ? escapeHtml(seatEntry.name)
+          : seatEntry.userId && seatEntry.connected
+            ? escapeHtml(seatEntry.name)
             : 'AI Bot Driver';
-        const isTakenByOther = Boolean(slotEntry.userId && !isSelf);
+        const isTakenByOther = Boolean(seatEntry.userId && seatEntry.connected && !isSelf);
 
         return `
           <div class="room-slot-card ${isSelf ? 'is-self' : ''} ${isBot ? 'is-bot' : ''}" style="--racer-accent:${colorCss}">
@@ -421,8 +512,8 @@ export class LobbyUI implements GameScreen {
               <span>${skill.name.toUpperCase()}</span>
             </div>
             <div class="slot-occupant">${occupantLabel}</div>
-            <button type="button" class="slot-claim-btn" data-slot="${slotEntry.slot}" ${isSelf || isTakenByOther ? 'disabled' : ''}>
-              <span>${isSelf ? 'SELECTED' : isTakenByOther ? 'TAKEN' : 'SELECT KART'}</span>
+            <button type="button" class="slot-claim-btn" data-char="${racer.characterId}" ${isSelf || isTakenByOther ? 'disabled' : ''}>
+              <span>${isSelf ? 'YOUR KART' : isTakenByOther ? 'HUMAN' : 'SWAP TO SEAT'}</span>
             </button>
           </div>
         `;
@@ -433,8 +524,10 @@ export class LobbyUI implements GameScreen {
     for (const btn of claimBtns) {
       btn.addEventListener('click', () => {
         this.audio.playUiToggle();
-        const slot = Number(btn.dataset.slot ?? '0');
-        this.callbacks.onSelectSlot(slot);
+        const cid = (btn.dataset.char ?? 'apex') as CharacterId;
+        this.pendingCharacterClaim = cid;
+        this.pendingClaimAtMs = performance.now();
+        this.callbacks.onSelectCharacter(cid);
       });
     }
   }

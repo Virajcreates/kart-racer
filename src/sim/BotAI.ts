@@ -86,6 +86,39 @@ function shouldBotCastSkill(
     return false;
   }
 
+  if (def.id === 'phase_blink') {
+    if (skillWorld) {
+      // Dodge incoming Homing Orb targeting us
+      for (const orb of skillWorld.orbs) {
+        if (orb.targetId === kart.id) {
+          const dist = forwardTrackDistance(orb.s, currentS, totalLen);
+          if (dist < 42) return true;
+        }
+      }
+      // Jump straight over a Shock Mine ahead on our line
+      for (const mine of skillWorld.mines) {
+        if (mine.ownerId === kart.id) continue;
+        const distAhead = forwardTrackDistance(currentS, mine.s, totalLen);
+        if (
+          distAhead >= 4 &&
+          distAhead <= 19 &&
+          Math.abs(mine.lateralOffset - kart.trackQuery.lateralOffset) < 3.5
+        ) {
+          return true;
+        }
+      }
+    }
+    // Overtake a rival ahead or surge down a clean straightaway
+    for (const other of allKarts) {
+      if (other.id === kart.id) continue;
+      const distAhead = forwardTrackDistance(currentS, other.trackQuery.s, totalLen);
+      if (distAhead > 3 && distAhead < 24 && cornerAngle < 0.45 && kart.speed > 18) {
+        return true;
+      }
+    }
+    return cornerAngle < 0.25 && kart.speed > 26;
+  }
+
   // Pulse Shield: activate if an orb targets us nearby or a rival is close
   if (skillWorld) {
     for (const orb of skillWorld.orbs) {

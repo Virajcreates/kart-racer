@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-export type KartModelId = 'apex' | 'nova' | 'vex' | 'aegis';
+export type KartModelId = 'apex' | 'nova' | 'vex' | 'aegis' | 'kaze';
 
-export const KART_MODEL_IDS: readonly KartModelId[] = ['apex', 'nova', 'vex', 'aegis'];
+export const KART_MODEL_IDS: readonly KartModelId[] = ['apex', 'nova', 'vex', 'aegis', 'kaze'];
 
 export interface LoadedKartNodes {
   readonly root: THREE.Group;
@@ -24,6 +24,7 @@ export function getKartAssetKey(racerIdOrName: string): KartModelId {
   if (lower.includes('nova')) return 'nova';
   if (lower.includes('vex')) return 'vex';
   if (lower.includes('aegis')) return 'aegis';
+  if (lower.includes('kaze')) return 'kaze';
   return 'apex';
 }
 

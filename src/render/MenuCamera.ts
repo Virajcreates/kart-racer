@@ -57,11 +57,11 @@ export class MenuCamera {
     this.tmpRight.set(-this.tmpFwd.z, 0, this.tmpFwd.x);
 
     this.currentPos.set(
-      center.x - this.tmpFwd.x * 11.5 + this.tmpRight.x * 6.5,
-      center.y + 3.4,
-      center.z - this.tmpFwd.z * 11.5 + this.tmpRight.z * 6.5,
+      center.x - this.tmpFwd.x * 12.6 + this.tmpRight.x * 7.0,
+      center.y + 3.7,
+      center.z - this.tmpFwd.z * 12.6 + this.tmpRight.z * 7.0,
     );
-    const rightBias = window.innerWidth >= 820 ? 2.6 : 0;
+    const rightBias = window.innerWidth >= 820 ? 3.0 : 0;
     this.currentLook.set(
       center.x - this.tmpRight.x * rightBias,
       center.y + 1.0,
@@ -108,22 +108,22 @@ export class MenuCamera {
     // Swooping orbital angle around the pack (mostly rear-quarter to front-quarter sweeps)
     const baseYaw = Math.atan2(-this.tmpFwd.x, -this.tmpFwd.z);
     const orbitAngle = baseYaw + Math.PI * 0.72 + Math.sin(this.orbitClock * 0.34) * 0.78;
-    const distance = 11.6 + Math.sin(this.orbitClock * 0.52) * 1.6 - target.focusStrength * 1.4;
-    const height = 3.2 + Math.sin(this.orbitClock * 0.45 + 0.8) * 1.1;
+    const distance = 12.8 + Math.sin(this.orbitClock * 0.52) * 1.6 - target.focusStrength * 1.4;
+    const height = 3.5 + Math.sin(this.orbitClock * 0.45 + 0.8) * 1.1;
 
     const offsetX = -Math.sin(orbitAngle) * distance;
     const offsetZ = -Math.cos(orbitAngle) * distance;
 
     this.tmpDesiredPos.set(
       this.tmpTarget.x + offsetX,
-      Math.max(target.packCenter.y + 1.85, this.tmpTarget.y + height),
+      Math.max(target.packCenter.y + 2.0, this.tmpTarget.y + height),
       this.tmpTarget.z + offsetZ,
     );
 
-    // Camera-right vector relative to look direction so pack sits cleanly in right 65% of viewport
+    // Camera-right vector relative to look direction so all 5 karts sit cleanly in right 65% of viewport
     this.tmpFwd.subVectors(this.tmpTarget, this.tmpDesiredPos).normalize();
     this.tmpRight.set(-this.tmpFwd.z, 0, this.tmpFwd.x).normalize();
-    const rightBias = window.innerWidth >= 820 ? 2.75 : 0;
+    const rightBias = window.innerWidth >= 820 ? 3.1 : 0;
 
     this.tmpDesiredLook.copy(this.tmpTarget).addScaledVector(this.tmpRight, -rightBias);
 

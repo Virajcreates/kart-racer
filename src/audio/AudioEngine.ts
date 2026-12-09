@@ -555,11 +555,17 @@ export class AudioEngine {
       | 'shield_activate'
       | 'shield_block'
       | 'knockback'
+      | 'phase_blink'
       | 'energy_pad',
   ): void {
     switch (type) {
       case 'dash':
         this.playBoostWhoosh(true);
+        break;
+      case 'phase_blink':
+        this.playNoiseBurst(0.28, 2800, 620, 0.34);
+        this.playTone(1480, 380, 0.14, 'sawtooth', 0.22, 0);
+        this.playTone(2150, 3400, 0.08, 'triangle', 0.18, 0.035);
         break;
       case 'orb_launch':
         this.playTone(920, 320, 0.22, 'sawtooth', 0.22);

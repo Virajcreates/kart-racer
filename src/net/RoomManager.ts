@@ -10,14 +10,23 @@ import {
   type RoomWithPlugins,
   type SelfInfo,
   type SharedState,
+  type TurnServerConfig,
   type Unsubscribe,
   type UserIdentity,
   type UserState,
 } from 'trystero';
-import { RACER_ROSTER } from '../config/raceConfig.ts';
+import {
+  DEFAULT_LINEUP,
+  MAX_RACERS,
+  normalizeLineup,
+  RACER_BY_CHARACTER_ID,
+  type CharacterId,
+} from '../config/raceConfig.ts';
 import type {
   HitEventMsg,
   KartPoseMsg,
+  LobbyClaimMsg,
+  MatchSeat,
   MatchState,
   NetRole,
   PlayerLobbyState,
@@ -27,10 +36,16 @@ import type {
 
 export const TRYSTERO_APP_ID = 'kart-racer-arcade-v1';
 const TAB_IDENTITY_STORAGE_KEY = 'kart-racer-tab-identity-v1';
+const TURN_FETCH_TIMEOUT_MS = 2500;
+const PUBLIC_STUN_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' },
+];
 
 export type RoomEventCallbacks = {
   onPlayersChanged?: (players: Readonly<Record<string, PlayerLobbyState>>) => void;
   onMatchStateChanged?: (match: MatchState) => void;
+  onLobbyClaim?: (msg: LobbyClaimMsg, userId: string, peerId: string) => void;
   onKartPose?: (msg: KartPoseMsg, userId: string, peerId: string) => void;
   onSkillReq?: (msg: SkillReqMsg, userId: string, peerId: string) => void;
   onWorldSnap?: (msg: WorldSnapMsg, userId: string, peerId: string) => void;
@@ -74,32 +89,113 @@ async function getOrCreateTabIdentity(): Promise<UserIdentity> {
   return identity;
 }
 
-function createInitialMatchState(hostUserId: string, hostName: string, hostSlot: number): MatchState {
+function hasTurnScheme(urls: string | string[]): boolean {
+  const list = Array.isArray(urls) ? urls : [urls];
+  return list.some((u) => /^turns?:/i.test(u));
+}
+
+async function fetchIceServersForRoom(): Promise<{
+  rtcConfig: RTCConfiguration;
+  turnConfig: TurnServerConfig[];
+}> {
+  const turnConfig: TurnServerConfig[] = [];
+  const extraStun: RTCIceServer[] = [];
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), TURN_FETCH_TIMEOUT_MS);
+  try {
+    const resp = await fetch('/api/turn', {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const contentType = resp.headers.get('content-type') ?? '';
+    if (resp.ok && contentType.includes('application/json')) {
+      const payload = (await resp.json()) as { iceServers?: unknown };
+      const list = Array.isArray(payload?.iceServers) ? payload.iceServers : [];
+      for (const raw of list) {
+        if (!raw || typeof raw !== 'object') continue;
+        const entry = raw as Record<string, unknown>;
+        const urls = entry.urls;
+        if (typeof urls !== 'string' && !Array.isArray(urls)) continue;
+        const cleanUrls = Array.isArray(urls)
+          ? urls.filter((u): u is string => typeof u === 'string')
+          : urls;
+        if (hasTurnScheme(cleanUrls)) {
+          const turnEntry: TurnServerConfig = { urls: cleanUrls };
+          if (typeof entry.username === 'string') turnEntry.username = entry.username;
+          if (typeof entry.credential === 'string') turnEntry.credential = entry.credential;
+          turnConfig.push(turnEntry);
+        } else {
+          extraStun.push({ urls: cleanUrls });
+        }
+      }
+    }
+  } catch {
+    // Offline/local dev or timed out — cleanly fall back to public STUN servers
+  } finally {
+    window.clearTimeout(timer);
+  }
+
+  return {
+    rtcConfig: {
+      iceServers: [...PUBLIC_STUN_SERVERS, ...extraStun],
+    },
+    turnConfig,
+  };
+}
+
+function createInitialMatchState(
+  hostUserId: string,
+  hostName: string,
+  hostSlot: number,
+  hostCharacter: CharacterId = 'apex',
+): MatchState {
+  const lineup = normalizeLineup([hostCharacter], DEFAULT_LINEUP, MAX_RACERS);
+  const seats: MatchSeat[] = lineup.map((characterId, idx) => {
+    const racer = RACER_BY_CHARACTER_ID[characterId];
+    const isHost = idx === hostSlot;
+    return {
+      slot: idx,
+      characterId,
+      userId: isHost ? hostUserId : null,
+      name: isHost ? hostName : `${racer.name} (Bot)`,
+      isHost,
+      connected: isHost,
+    };
+  });
   return {
     phase: 'lobby',
     trackId: 'sunset_circuit',
+    lineup,
+    lobbyVersion: 1,
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,
+    finishCountdown: null,
     raceSeq: 0,
-    slots: RACER_ROSTER.map((racer, idx) => {
+    seats,
+    slots: lineup.map((characterId, idx) => {
+      const racer = RACER_BY_CHARACTER_ID[characterId];
       const isHost = idx === hostSlot;
       return {
         slot: idx,
+        characterId,
         racerId: racer.id,
         userId: isHost ? hostUserId : null,
         displayName: isHost ? hostName : `${racer.name} (Bot)`,
         isBot: !isHost,
       };
     }),
-    standings: RACER_ROSTER.map((racer, idx) => ({
+    standings: lineup.map((characterId, idx) => ({
       slot: idx,
-      racerId: racer.id,
+      racerId: RACER_BY_CHARACTER_ID[characterId].id,
       rank: idx + 1,
       completedLaps: 0,
       currentLap: 1,
       finished: false,
       finishTime: null,
+      dnf: false,
     })),
   };
 }
@@ -111,9 +207,11 @@ export class RoomManager {
   private selfInfo: SelfInfo | null = null;
   private role: NetRole = 'offline';
   private callbacks: RoomEventCallbacks = {};
+  private turnConfigured = false;
 
   private playerState: UserState<PlayerLobbyState> | null = null;
   private matchState: SharedState<MatchState | null> | null = null;
+  private lobbyClaimAction: MessageAction<LobbyClaimMsg> | null = null;
   private kartPoseAction: MessageAction<KartPoseMsg> | null = null;
   private skillReqAction: MessageAction<SkillReqMsg> | null = null;
   private worldSnapAction: MessageAction<WorldSnapMsg> | null = null;
@@ -133,6 +231,10 @@ export class RoomManager {
 
   public getRole(): NetRole {
     return this.role;
+  }
+
+  public hasTurnConfigured(): boolean {
+    return this.turnConfigured;
   }
 
   public getSelfInfo(): SelfInfo | null {
@@ -183,15 +285,22 @@ export class RoomManager {
     shortCode: string,
     displayName: string,
     initialSlot: number,
+    initialCharacter: CharacterId = DEFAULT_LINEUP[0],
   ): Promise<SelfInfo> {
     await this.leave();
-    const identity = await getOrCreateTabIdentity();
+    const [identity, ice] = await Promise.all([
+      getOrCreateTabIdentity(),
+      fetchIceServersForRoom(),
+    ]);
+    this.turnConfigured = ice.turnConfig.length > 0;
 
     const room = joinRoom(
       {
         appId: TRYSTERO_APP_ID,
         maxUsers: 4,
         identity,
+        rtcConfig: ice.rtcConfig,
+        ...(ice.turnConfig.length > 0 ? { turnConfig: ice.turnConfig } : {}),
         use: [roles({ selfAsAdmin: true })],
       },
       shortCode,
@@ -206,9 +315,15 @@ export class RoomManager {
       userId: self.userId,
       name: displayName,
       slot: initialSlot,
+      characterId: initialCharacter,
       ready: true,
     };
-    const initialMatch = createInitialMatchState(self.userId, displayName, initialSlot);
+    const initialMatch = createInitialMatchState(
+      self.userId,
+      displayName,
+      initialSlot,
+      initialCharacter,
+    );
 
     this.bindRoomChannels(room, initialPlayer);
     await this.playerState?.set(initialPlayer);
@@ -220,15 +335,22 @@ export class RoomManager {
     roomIdFromUrl: string,
     displayName: string,
     preferredSlot: number,
+    preferredCharacter: CharacterId = 'nova',
   ): Promise<SelfInfo> {
     await this.leave();
-    const identity = await getOrCreateTabIdentity();
+    const [identity, ice] = await Promise.all([
+      getOrCreateTabIdentity(),
+      fetchIceServersForRoom(),
+    ]);
+    this.turnConfigured = ice.turnConfig.length > 0;
 
     const room = joinRoom(
       {
         appId: TRYSTERO_APP_ID,
         maxUsers: 4,
         identity,
+        rtcConfig: ice.rtcConfig,
+        ...(ice.turnConfig.length > 0 ? { turnConfig: ice.turnConfig } : {}),
         use: [roles()],
       },
       roomIdFromUrl.trim(),
@@ -243,6 +365,7 @@ export class RoomManager {
       userId: self.userId,
       name: displayName,
       slot: preferredSlot,
+      characterId: preferredCharacter,
       ready: true,
     };
 
@@ -259,6 +382,7 @@ export class RoomManager {
     this.matchState = room.makeState<MatchState>('match', null, {
       roles: ['admin'],
     });
+    this.lobbyClaimAction = room.makeAction<LobbyClaimMsg>('lobbyClaim');
     this.kartPoseAction = room.makeAction<KartPoseMsg>('kartPose');
     this.skillReqAction = room.makeAction<SkillReqMsg>('skillReq');
     this.worldSnapAction = room.makeAction<WorldSnapMsg>('worldSnap');
@@ -282,6 +406,14 @@ export class RoomManager {
         },
         { replay: true },
       ),
+    );
+
+    this.unsubs.push(
+      this.lobbyClaimAction.onMessage((msg, ctx) => {
+        this.rxCountWindow += 1;
+        this.userToPeer.set(ctx.userId, ctx.peerId);
+        this.callbacks.onLobbyClaim?.(msg, ctx.userId, ctx.peerId);
+      }),
     );
 
     this.unsubs.push(
@@ -351,6 +483,12 @@ export class RoomManager {
     await this.matchState.set(next);
   }
 
+  public sendLobbyClaim(msg: LobbyClaimMsg): void {
+    if (!this.lobbyClaimAction) return;
+    this.txCountWindow += 1;
+    void this.lobbyClaimAction.send(msg).catch(() => {});
+  }
+
   public sendKartPose(msg: KartPoseMsg): void {
     if (!this.kartPoseAction) return;
     this.txCountWindow += 1;
@@ -398,8 +536,10 @@ export class RoomManager {
     this.room = null;
     this.selfInfo = null;
     this.role = 'offline';
+    this.turnConfigured = false;
     this.playerState = null;
     this.matchState = null;
+    this.lobbyClaimAction = null;
     this.kartPoseAction = null;
     this.skillReqAction = null;
     this.worldSnapAction = null;

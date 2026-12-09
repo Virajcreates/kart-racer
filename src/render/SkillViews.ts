@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import type { SkillWorldState } from '../sim/SkillSystem.ts';
+import type { Vec3 } from '../sim/TrackMath.ts';
 import type { PropLoader } from './PropLoader.ts';
+
+interface BlinkStreakVisual {
+  readonly group: THREE.Group;
+  readonly beamMat: THREE.MeshBasicMaterial;
+  readonly ringMat: THREE.MeshBasicMaterial;
+  readonly spawnTime: number;
+  readonly duration: number;
+}
 
 interface OrbVisual {
   readonly group: THREE.Group;
@@ -73,6 +82,8 @@ export class SkillViews {
   private readonly mineHazardGeo = new THREE.PlaneGeometry(4.8, 4.8);
   private readonly pulseRingGeo = new THREE.RingGeometry(0.68, 1.0, 28);
   private readonly pulseWallGeo = new THREE.CylinderGeometry(1.0, 1.0, 0.9, 28, 1, true);
+  private readonly blinkBeamGeo = new THREE.CylinderGeometry(0.26, 0.52, 1.0, 10, 1, true);
+  private readonly blinkPortalGeo = new THREE.RingGeometry(0.85, 1.38, 20);
 
   private readonly orbCoreMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
   private readonly orbRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -90,12 +101,68 @@ export class SkillViews {
   private readonly orbVisuals = new Map<number, OrbVisual>();
   private readonly mineVisuals = new Map<number, MineVisual>();
   private readonly pulseMeshes = new Map<number, THREE.Group>();
+  private readonly blinkStreaks: BlinkStreakVisual[] = [];
+  private lastSyncTimeSeconds = 0;
 
   constructor(propLoader: PropLoader | null = null) {
     this.group.name = 'skill-views';
     this.propLoader = propLoader;
     this.mineHazardGeo.rotateX(-Math.PI / 2);
     this.pulseRingGeo.rotateX(-Math.PI / 2);
+    this.blinkBeamGeo.rotateX(Math.PI / 2);
+  }
+
+  public addBlinkStreak(from: Vec3, to: Vec3, colorHex = 0xf59e0b): void {
+    const start = new THREE.Vector3(from.x, from.y + 0.65, from.z);
+    const end = new THREE.Vector3(to.x, to.y + 0.65, to.z);
+    const delta = new THREE.Vector3().subVectors(end, start);
+    const dist = delta.length();
+    if (dist < 0.5) return;
+
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const streakGroup = new THREE.Group();
+    const beam = new THREE.Mesh(this.blinkBeamGeo, beamMat);
+    const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+    beam.position.copy(mid);
+    beam.lookAt(end);
+    beam.scale.set(1, 1, dist);
+    beam.renderOrder = 4;
+
+    const portalStart = new THREE.Mesh(this.blinkPortalGeo, ringMat);
+    portalStart.position.copy(start);
+    portalStart.lookAt(end);
+    portalStart.renderOrder = 4;
+
+    const portalEnd = new THREE.Mesh(this.blinkPortalGeo, ringMat);
+    portalEnd.position.copy(end);
+    portalEnd.lookAt(start);
+    portalEnd.renderOrder = 4;
+
+    streakGroup.add(beam, portalStart, portalEnd);
+    this.group.add(streakGroup);
+    this.blinkStreaks.push({
+      group: streakGroup,
+      beamMat,
+      ringMat,
+      spawnTime: this.lastSyncTimeSeconds,
+      duration: 0.44,
+    });
   }
 
   private createOrbVisual(): OrbVisual {
@@ -173,6 +240,7 @@ export class SkillViews {
   }
 
   public sync(world: Readonly<SkillWorldState>, timeSeconds: number): void {
+    this.lastSyncTimeSeconds = timeSeconds;
     this.mineHazardMat.uniforms.uTime.value = timeSeconds;
 
     // 1. Homing Orbs
@@ -276,6 +344,39 @@ export class SkillViews {
         this.pulseMeshes.delete(id);
       }
     }
+
+    // 4. Phase Blink electric-amber warp streaks & afterimage portals
+    for (let i = this.blinkStreaks.length - 1; i >= 0; i--) {
+      const b = this.blinkStreaks[i];
+      const elapsed = timeSeconds - b.spawnTime;
+      if (elapsed >= b.duration || elapsed < -0.5) {
+        this.group.remove(b.group);
+        b.beamMat.dispose();
+        b.ringMat.dispose();
+        this.blinkStreaks.splice(i, 1);
+        continue;
+      }
+      const alpha = Math.max(0, 1 - elapsed / b.duration);
+      b.beamMat.opacity = alpha * 0.78;
+      b.ringMat.opacity = alpha * 0.92;
+      const beamMesh = b.group.children[0] as THREE.Mesh;
+      beamMesh.scale.x = 0.65 + 0.7 * (1 - alpha);
+      beamMesh.scale.y = 0.65 + 0.7 * (1 - alpha);
+      const p0 = b.group.children[1] as THREE.Mesh;
+      const p1 = b.group.children[2] as THREE.Mesh;
+      const ringScale = 0.8 + (1 - alpha) * 0.7;
+      p0.scale.setScalar(ringScale);
+      p1.scale.setScalar(ringScale);
+    }
+  }
+
+  public clearTransientVfx(): void {
+    for (const b of this.blinkStreaks) {
+      this.group.remove(b.group);
+      b.beamMat.dispose();
+      b.ringMat.dispose();
+    }
+    this.blinkStreaks.length = 0;
   }
 
   public dispose(): void {
@@ -287,6 +388,8 @@ export class SkillViews {
     this.mineHazardGeo.dispose();
     this.pulseRingGeo.dispose();
     this.pulseWallGeo.dispose();
+    this.blinkBeamGeo.dispose();
+    this.blinkPortalGeo.dispose();
     this.orbCoreMat.dispose();
     this.orbRingMat.dispose();
     this.orbGlowMat.dispose();
@@ -297,8 +400,14 @@ export class SkillViews {
       const firstMesh = pg.children[0] as THREE.Mesh;
       (firstMesh.material as THREE.Material).dispose();
     }
+    for (const b of this.blinkStreaks) {
+      this.group.remove(b.group);
+      b.beamMat.dispose();
+      b.ringMat.dispose();
+    }
     this.orbVisuals.clear();
     this.mineVisuals.clear();
     this.pulseMeshes.clear();
+    this.blinkStreaks.length = 0;
   }
 }

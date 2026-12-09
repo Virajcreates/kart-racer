@@ -750,8 +750,9 @@ export function queryEnergyPad(track: TrackData, pos: Vec3): EnergyPadZone | nul
 export function getStartGridTransform(track: TrackData, slotIndex: number): GridTransform {
   const row = Math.floor(slotIndex / 2);
   const col = slotIndex % 2;
-  const backMeters = 6.5 + row * 6.0;
-  const lateralMeters = col === 0 ? -3.2 : 3.2;
+  const isTrailingCenter = slotIndex === 4;
+  const backMeters = 6.5 + row * 6.0 + (isTrailingCenter ? 0 : col * 1.6);
+  const lateralMeters = isTrailingCenter ? 0.0 : col === 0 ? -3.4 : 3.4;
 
   const sample = getTrackPointAtDistance(track, track.totalLength - backMeters);
   const position = addVec3(sample.position, scaleVec3(sample.right, lateralMeters));

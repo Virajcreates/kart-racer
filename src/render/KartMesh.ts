@@ -43,6 +43,7 @@ const TRIM_BY_COLOR: Record<number, number> = {
   0x0ea5e9: 0xe0f2fe, // Nova: Cyan + Ice White
   0xa855f7: 0xa3e635, // Vex: Violet + Acid Lime
   0x10b981: 0xe2e8f0, // Aegis: Emerald + Silver
+  0xf59e0b: 0xfef08a, // Kaze: Electric Amber + Neon Gold
 };
 
 function mergeSubparts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -479,6 +480,23 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
   shieldMesh.visible = false;
   group.add(shieldMesh);
 
+  // Kaze Phase Blink electric-amber afterimage shell (reuses shieldGeo)
+  const phaseMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.34,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    wireframe: true,
+  });
+  vfxMaterials.push(phaseMat);
+  const phaseMesh = new THREE.Mesh(shieldGeo, phaseMat);
+  phaseMesh.position.set(0, 0.62, 0);
+  phaseMesh.scale.set(0.95, 0.68, 1.32);
+  phaseMesh.renderOrder = 6;
+  phaseMesh.visible = false;
+  group.add(phaseMesh);
+
   let loadedNodes: LoadedKartNodes | null = null;
   let placeholderDisposed = false;
   let prevBoostTier: BoostColorTier = 'none';
@@ -634,6 +652,15 @@ export function createPlaceholderKart(color = 0xff3b30): KartView {
         shieldUniforms.uOpacity.value = 0.72 + 0.2 * Math.sin(timeSeconds * 10);
       } else {
         shieldMesh.visible = false;
+      }
+
+      if (state.phaseTimer > 0) {
+        phaseMesh.visible = true;
+        const frac = Math.min(1, state.phaseTimer / 0.45);
+        phaseMat.opacity = 0.2 + 0.32 * frac * (0.7 + 0.3 * Math.sin(timeSeconds * 48));
+        phaseMesh.rotation.y = timeSeconds * 7.5;
+      } else {
+        phaseMesh.visible = false;
       }
     },
     dispose() {

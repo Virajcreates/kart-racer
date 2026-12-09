@@ -1,4 +1,4 @@
-import { RACER_ROSTER } from '../config/raceConfig.ts';
+import type { LineupTuple } from '../config/raceConfig.ts';
 import { SKILL_BY_RACER_ID } from '../config/skills.ts';
 import { DEFAULT_VEHICLE_TUNING } from '../config/vehicleTuning.ts';
 import {
@@ -84,9 +84,9 @@ function forwardDistance(fromS: number, toS: number, totalLength: number): numbe
 
 function placePackOnSunsetSector(raceState: RaceState): void {
   const track = raceState.track;
-  // Place all 4 karts rolling into the sunlit grandstand / start-gantry straight (t ~ 0.90)
-  const baseTs = [0.918, 0.908, 0.898, 0.888];
-  const latOffsets = [-2.6, 2.4, -1.8, 2.8];
+  // Place all 4 or 5 karts rolling into the sunlit grandstand / start-gantry straight (t ~ 0.90)
+  const baseTs = [0.922, 0.913, 0.904, 0.895, 0.886];
+  const latOffsets = [-3.0, 2.8, -1.6, 3.2, 0.2];
 
   for (let i = 0; i < raceState.racers.length; i++) {
     const r = raceState.racers[i];
@@ -128,16 +128,17 @@ function placePackOnSunsetSector(raceState: RaceState): void {
 export function createChaosShowcaseState(
   raceState: RaceState,
   seed = 1337,
+  lineup?: LineupTuple,
 ): ChaosShowcaseState {
-  resetRace(raceState, 0, raceState.track);
+  resetRace(raceState, 0, raceState.track, lineup);
   raceState.phase = 'racing';
   raceState.countdownTimer = 0;
   raceState.goBannerTimer = 0;
   placePackOnSunsetSector(raceState);
   updateRankings(raceState);
 
-  const brains: ChaosRacerBrain[] = RACER_ROSTER.map((profile, idx) => ({
-    racerId: profile.id,
+  const brains: ChaosRacerBrain[] = raceState.racers.map((r, idx) => ({
+    racerId: r.profile.id,
     driftTimer: 0,
     driftCooldown: 0.5 + idx * 0.45,
     driftSide: idx % 2 === 0 ? 1 : -1,
@@ -239,6 +240,18 @@ function shouldChaosCastSkill(
       if (behindDist > 2.0 && behindDist < 18.0) return true;
     }
     return false;
+  }
+
+  if (def.id === 'phase_blink') {
+    for (const orb of skillWorld.orbs) {
+      if (orb.targetId === racer.profile.id) return true;
+    }
+    for (const mine of skillWorld.mines) {
+      if (mine.ownerId === racer.profile.id) continue;
+      const ahead = forwardDistance(myS, mine.s, totalLen);
+      if (ahead > 2 && ahead < 18) return true;
+    }
+    return racer.kart.speed > 14 && relS <= 5.0;
   }
 
   // Pulse Shield: pop whenever an orb is chasing or any rival is within 9.5m
@@ -393,11 +406,11 @@ function computeChaosInput(
     steer = clamp(steer, -0.1, 0.1);
   }
 
-  // Elastic rubber-banding throttle so the 4-kart pack stays tightly bunched
+  // Elastic rubber-banding throttle so the 4- or 5-kart pack stays tightly bunched
   let throttle = 0.9;
-  if (relS > 4.0) {
-    throttle = clamp(0.86 - (relS - 4.0) * 0.04, 0.45, 0.86);
-  } else if (relS < -4.0) {
+  if (relS > 3.5) {
+    throttle = clamp(0.86 - (relS - 3.5) * 0.045, 0.42, 0.86);
+  } else if (relS < -3.5) {
     throttle = 1.0;
   }
 

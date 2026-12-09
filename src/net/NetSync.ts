@@ -1,5 +1,11 @@
 import { forwardFromYaw, type KartPose, type KartState } from '../sim/KartSim.ts';
-import { addVec3, scaleVec3 } from '../sim/TrackMath.ts';
+import {
+  addVec3,
+  queryClosestTrackPoint,
+  scaleVec3,
+  type TrackData,
+} from '../sim/TrackMath.ts';
+import { RACER_BY_ID } from '../config/raceConfig.ts';
 import type {
   HitEventMsg,
   KartPoseMsg,
@@ -77,7 +83,55 @@ export function serializeKartPose(
 export function applyHitEventToKart(
   kart: KartState,
   hit: Readonly<HitEventMsg>,
+  track?: TrackData,
 ): void {
+  if (hit.kind === 'blink_approved') {
+    if (
+      hit.warpX !== undefined &&
+      hit.warpY !== undefined &&
+      hit.warpZ !== undefined
+    ) {
+      const nextYaw = hit.warpYaw ?? kart.pose.yaw;
+      kart.pose = {
+        position: { x: hit.warpX, y: hit.warpY, z: hit.warpZ },
+        yaw: nextYaw,
+        visualSlipYaw: 0,
+        pitch: kart.pose.pitch,
+        roll: kart.pose.roll,
+        hopOffset: 0,
+      };
+      kart.prevPose = {
+        position: { x: hit.warpX, y: hit.warpY, z: hit.warpZ },
+        yaw: nextYaw,
+        visualSlipYaw: 0,
+        pitch: kart.pose.pitch,
+        roll: kart.pose.roll,
+        hopOffset: 0,
+      };
+      kart.hopVelY = 0;
+      kart.wrongWayDist = 0;
+      kart.isWrongWay = false;
+      if (track) {
+        kart.trackQuery = queryClosestTrackPoint(track, kart.pose.position);
+        kart.lastValidT = kart.trackQuery.t;
+      }
+    }
+    kart.phaseTimer = Math.max(kart.phaseTimer, 0.45);
+    kart.boostTimer = Math.max(kart.boostTimer, 0.6);
+    kart.boostBonusSpeed = Math.max(kart.boostBonusSpeed, 8.0);
+    if (kart.dashTimer <= 0) {
+      kart.boostColorTier = 'orange';
+    }
+    kart.skillCooldown = hit.cooldownSeconds;
+    const minSurgeSpeed = 38 + 8.0;
+    if (kart.speed < minSurgeSpeed) {
+      kart.speed = minSurgeSpeed;
+    }
+    const fwd = forwardFromYaw(kart.pose.yaw);
+    kart.velocity = scaleVec3(fwd, kart.speed);
+    return;
+  }
+
   if (hit.kind === 'dash_approved') {
     kart.dashTimer = 1.6;
     kart.dashBonusSpeed = 20;
@@ -143,11 +197,12 @@ export function reassignDisconnectedSlotToBot(
 ): number {
   const idx = slots.findIndex((s) => s.userId === leftUserId);
   if (idx === -1) return -1;
+  const profileName = RACER_BY_ID[slots[idx].racerId]?.name;
   slots[idx] = {
     ...slots[idx],
     userId: null,
     isBot: true,
-    displayName: `${racerNames[slots[idx].slot] ?? 'Racer'} (Bot)`,
+    displayName: `${profileName ?? racerNames[slots[idx].slot] ?? 'Racer'} (Bot)`,
   };
   return slots[idx].slot;
 }

@@ -70,6 +70,7 @@ export interface KartState {
   dashTimer: number;
   dashBonusSpeed: number;
   shieldTimer: number;
+  phaseTimer: number;
   spinoutTimer: number;
   spinoutVisualAngle: number;
   knockbackTimer: number;
@@ -182,6 +183,7 @@ export function createKartState(
     dashTimer: 0,
     dashBonusSpeed: 0,
     shieldTimer: 0,
+    phaseTimer: 0,
     spinoutTimer: 0,
     spinoutVisualAngle: 0,
     knockbackTimer: 0,
@@ -227,6 +229,7 @@ export function resetKartToGrid(
   state.dashTimer = 0;
   state.dashBonusSpeed = 0;
   state.shieldTimer = 0;
+  state.phaseTimer = 0;
   state.spinoutTimer = 0;
   state.spinoutVisualAngle = 0;
   state.knockbackTimer = 0;
@@ -277,6 +280,9 @@ export function stepKart(
   }
   if (state.shieldTimer > 0) {
     state.shieldTimer = Math.max(0, state.shieldTimer - dt);
+  }
+  if (state.phaseTimer > 0) {
+    state.phaseTimer = Math.max(0, state.phaseTimer - dt);
   }
   if (state.knockbackTimer > 0) {
     state.knockbackTimer = Math.max(0, state.knockbackTimer - dt);

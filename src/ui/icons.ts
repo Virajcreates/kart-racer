@@ -13,6 +13,8 @@ export function getSkillIconSvg(skillId: SkillId, size = 20): string {
       return `<svg ${attrs}><polygon points="12,3 20,8 20,16 12,21 4,16 4,8" fill="currentColor" fill-opacity="0.2"/><path d="M12 7v4l3 2M8 14l4-3"/></svg>`;
     case 'pulse_shield':
       return `<svg ${attrs}><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="currentColor" fill-opacity="0.22"/><path d="M8.5 12h7"/></svg>`;
+    case 'phase_blink':
+      return `<svg ${attrs}><path d="M5 17l5-5-5-5" /><path d="M12 17l5-5-5-5" /><path d="M19 5v14" /></svg>`;
   }
 }
 

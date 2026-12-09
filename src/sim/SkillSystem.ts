@@ -1,7 +1,7 @@
 import type { RacerProfile } from '../config/raceConfig.ts';
 import { SKILL_BY_RACER_ID, SKILLS_BY_ID } from '../config/skills.ts';
 import { DEFAULT_VEHICLE_TUNING } from '../config/vehicleTuning.ts';
-import { forwardFromYaw, type KartState } from './KartSim.ts';
+import { forwardFromYaw, yawFromForwardXZ, type KartState } from './KartSim.ts';
 import {
   addVec3,
   getTrackPointAtDistance,
@@ -23,7 +23,7 @@ export interface SkillRacerRef {
 export interface HomingOrbEntity {
   readonly id: number;
   readonly ownerId: string;
-  readonly targetId: string | null;
+  targetId: string | null;
   s: number;
   t: number;
   lateralOffset: number;
@@ -61,6 +61,7 @@ export type SkillEventType =
   | 'shield_activate'
   | 'shield_block'
   | 'knockback'
+  | 'phase_blink'
   | 'energy_pad';
 
 export interface SkillEvent {
@@ -70,6 +71,9 @@ export interface SkillEvent {
   readonly hitCount?: number;
   readonly impulseX?: number;
   readonly impulseZ?: number;
+  readonly originX?: number;
+  readonly originY?: number;
+  readonly originZ?: number;
   readonly position: Vec3;
 }
 
@@ -299,6 +303,80 @@ export function tryActivateSkill(
     return true;
   }
 
+  if (def.id === 'phase_blink') {
+    const blinkDist = def.blinkDistanceMeters ?? 22.0;
+    const speedBonus = def.blinkSpeedBonus ?? 8.0;
+    const boostDur = def.blinkBoostDuration ?? 0.6;
+    const originPos = { ...caster.kart.pose.position };
+
+    const targetS = (caster.kart.trackQuery.s + blinkDist) % track.totalLength;
+    const sample = getTrackPointAtDistance(track, targetS);
+    const safeHalfW = Math.max(0.5, sample.roadWidth * 0.5 - 2.0);
+    const safeLat = Math.max(
+      -safeHalfW,
+      Math.min(safeHalfW, caster.kart.trackQuery.lateralOffset),
+    );
+    const destPos = addVec3(sample.position, scaleVec3(sample.right, safeLat));
+    const destYaw = yawFromForwardXZ(sample.tangent);
+    const destPitch = Math.asin(Math.max(-0.5, Math.min(0.5, sample.tangent.y)));
+
+    caster.kart.pose = {
+      position: { x: destPos.x, y: destPos.y, z: destPos.z },
+      yaw: destYaw,
+      visualSlipYaw: 0,
+      pitch: destPitch,
+      roll: sample.bank,
+      hopOffset: 0,
+    };
+    caster.kart.prevPose = {
+      position: { x: destPos.x, y: destPos.y, z: destPos.z },
+      yaw: destYaw,
+      visualSlipYaw: 0,
+      pitch: destPitch,
+      roll: sample.bank,
+      hopOffset: 0,
+    };
+    caster.kart.hopVelY = 0;
+    caster.kart.wrongWayDist = 0;
+    caster.kart.isWrongWay = false;
+    caster.kart.lastValidT = sample.t;
+    caster.kart.lastValidLateral = safeLat;
+    caster.kart.trackQuery = queryClosestTrackPoint(track, destPos, sample.t);
+    caster.kart.isOffRoad = track.hasOffRoadSlowdown
+      ? caster.kart.trackQuery.isOffRoad
+      : false;
+
+    caster.kart.phaseTimer = Math.max(caster.kart.phaseTimer, def.durationSeconds);
+    caster.kart.boostTimer = Math.max(caster.kart.boostTimer, boostDur);
+    caster.kart.boostBonusSpeed = Math.max(caster.kart.boostBonusSpeed, speedBonus);
+    if (caster.kart.dashTimer <= 0) {
+      caster.kart.boostColorTier = 'orange';
+    }
+    const minSurgeSpeed = DEFAULT_VEHICLE_TUNING.maxSpeed + speedBonus;
+    if (caster.kart.speed < minSurgeSpeed) {
+      caster.kart.speed = minSurgeSpeed;
+    }
+    const destFwd = forwardFromYaw(destYaw);
+    caster.kart.velocity = scaleVec3(destFwd, caster.kart.speed);
+
+    // Break any active Homing Orb lock-on targeting Kaze
+    for (const orb of world.orbs) {
+      if (orb.targetId === caster.profile.id) {
+        orb.targetId = null;
+      }
+    }
+
+    world.events.push({
+      type: 'phase_blink',
+      racerId: caster.profile.id,
+      originX: originPos.x,
+      originY: originPos.y,
+      originZ: originPos.z,
+      position: { x: destPos.x, y: destPos.y, z: destPos.z },
+    });
+    return true;
+  }
+
   // Pulse Shield: activate 3.0s dome AND immediately unleash radial knockback pulse
   caster.kart.shieldTimer = def.durationSeconds;
   const hitCount = triggerShieldKnockback(world, caster, racers);
@@ -373,6 +451,7 @@ export function stepSkills(
     for (const r of racers) {
       if (orb.armDelay > 0 && r.profile.id === orb.ownerId) continue;
       if (r.profile.id === orb.ownerId) continue;
+      if (r.kart.phaseTimer > 0) continue;
       const distSq = lengthSqVec3(subVec3(r.kart.pose.position, orb.position));
       if (distSq <= orbHitRadiusSq) {
         if (r.kart.shieldTimer > 0) {
@@ -420,6 +499,7 @@ export function stepSkills(
     let triggered = false;
     for (const r of racers) {
       if (r.profile.id === mine.ownerId) continue;
+      if (r.kart.phaseTimer > 0) continue;
       const delta = subVec3(r.kart.pose.position, mine.position);
       const distSq = delta.x * delta.x + delta.z * delta.z;
       if (distSq <= mineHitRadiusSq && Math.abs(delta.y) <= 2.5) {

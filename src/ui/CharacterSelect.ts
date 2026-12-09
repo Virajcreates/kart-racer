@@ -1,5 +1,8 @@
 import type { AudioEngine } from '../audio/AudioEngine.ts';
-import { RACER_ROSTER } from '../config/raceConfig.ts';
+import {
+  RACER_ROSTER,
+  type CharacterId,
+} from '../config/raceConfig.ts';
 import { SKILL_BY_RACER_ID } from '../config/skills.ts';
 import { TRACK_CATALOG, type TrackId } from '../config/tracks.ts';
 import { getSkillIconSvg, UI_ICONS } from './icons.ts';
@@ -16,8 +19,8 @@ function hexToCss(hex: number): string {
 
 export interface CharacterSelectCallbacks {
   readonly onSelectTrack: (trackId: TrackId) => void;
-  readonly onSelectSlot: (slotIndex: number) => void;
-  readonly onStart: (slotIndex: number, trackId: TrackId) => void;
+  readonly onSelectCharacter: (characterId: CharacterId) => void;
+  readonly onStart: (characterId: CharacterId, trackId: TrackId) => void;
   readonly onBack: () => void;
 }
 
@@ -32,18 +35,18 @@ export class CharacterSelect implements GameScreen {
   private readonly audio: AudioEngine;
   private readonly callbacks: CharacterSelectCallbacks;
 
-  private selectedSlot = 0;
+  private selectedCharacter: CharacterId = 'apex';
   private selectedTrackId: TrackId = 'sunset_circuit';
   private visible = false;
 
   constructor(
     container: HTMLElement,
-    initialSlot: number,
+    initialCharacter: CharacterId,
     initialTrackId: TrackId,
     audio: AudioEngine,
     callbacks: CharacterSelectCallbacks,
   ) {
-    this.selectedSlot = initialSlot;
+    this.selectedCharacter = initialCharacter;
     this.selectedTrackId = initialTrackId;
     this.audio = audio;
     this.callbacks = callbacks;
@@ -72,7 +75,7 @@ export class CharacterSelect implements GameScreen {
       const skill = SKILL_BY_RACER_ID[racer.id];
       const colorCss = hexToCss(racer.colorHex);
       return `
-        <button type="button" class="gp-racer-card ${idx === this.selectedSlot ? 'is-selected' : ''}" data-slot="${idx}" style="--racer-accent:${colorCss}; --skill-accent:${skill.accentCss}">
+        <button type="button" class="gp-racer-card ${racer.characterId === this.selectedCharacter ? 'is-selected' : ''}" data-char="${racer.characterId}" style="--racer-accent:${colorCss}; --skill-accent:${skill.accentCss}">
           <span class="gp-racer-inner">
             <span class="gp-racer-top">
               <span class="gp-swatch" style="background:${colorCss}"></span>
@@ -105,11 +108,11 @@ export class CharacterSelect implements GameScreen {
         <div class="setup-section-label">SELECT CIRCUIT</div>
         <div class="gp-track-grid">${tracksHtml}</div>
 
-        <div class="setup-section-label">SELECT RACER &amp; SKILL</div>
+        <div class="setup-section-label">SELECT RACER &amp; SKILL (5-KART GRAND PRIX)</div>
         <div class="gp-racer-grid">${cardsHtml}</div>
 
         <footer class="setup-footer">
-          <span class="setup-hint"><kbd>1</kbd>-<kbd>4</kbd> Racer &bull; <kbd>ENTER</kbd> Launch</span>
+          <span class="setup-hint"><kbd>1</kbd>-<kbd>5</kbd> Racer &bull; <kbd>ENTER</kbd> Launch</span>
           <button type="button" class="gp-hero-btn" id="char-start-btn">
             <span>${UI_ICONS.flag} START RACE</span>
           </button>
@@ -139,9 +142,9 @@ export class CharacterSelect implements GameScreen {
 
     for (const card of this.cards) {
       card.addEventListener('click', () => {
-        const slot = Number(card.dataset.slot ?? '0');
+        const cid = (card.dataset.char ?? 'apex') as CharacterId;
         this.audio.playUiToggle();
-        this.selectSlot(slot);
+        this.selectCharacter(cid);
       });
       card.addEventListener('dblclick', () => {
         this.confirmStart();
@@ -158,8 +161,8 @@ export class CharacterSelect implements GameScreen {
     });
   }
 
-  public getSelectedSlot(): number {
-    return this.selectedSlot;
+  public getSelectedCharacter(): CharacterId {
+    return this.selectedCharacter;
   }
 
   public getSelectedTrackId(): TrackId {
@@ -204,25 +207,27 @@ export class CharacterSelect implements GameScreen {
     this.callbacks.onSelectTrack(trackId);
   }
 
-  public selectSlot(slot: number): void {
-    this.selectedSlot = Math.max(0, Math.min(RACER_ROSTER.length - 1, slot));
-    this.cards.forEach((c, idx) => {
-      c.classList.toggle('is-selected', idx === this.selectedSlot);
+  public selectCharacter(characterId: CharacterId): void {
+    this.selectedCharacter = characterId;
+    this.cards.forEach((c) => {
+      c.classList.toggle('is-selected', c.dataset.char === characterId);
     });
-    this.callbacks.onSelectSlot(this.selectedSlot);
+    this.callbacks.onSelectCharacter(characterId);
   }
 
   private confirmStart(): void {
     this.audio.playUiConfirm();
-    this.callbacks.onStart(this.selectedSlot, this.selectedTrackId);
+    this.callbacks.onStart(this.selectedCharacter, this.selectedTrackId);
   }
 
   public handleKeyDown(e: KeyboardEvent): boolean {
     if (!this.visible) return false;
-    if (e.key >= '1' && e.key <= '4') {
+    if (e.key >= '1' && e.key <= '5') {
+      const profile = RACER_ROSTER[Number(e.key) - 1];
+      if (!profile) return false;
       e.preventDefault();
       this.audio.playUiToggle();
-      this.selectSlot(Number(e.key) - 1);
+      this.selectCharacter(profile.characterId);
       return true;
     }
     return false;
