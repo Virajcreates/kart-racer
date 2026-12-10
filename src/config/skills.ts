@@ -1,5 +1,20 @@
 export type SkillId = 'turbo_dash' | 'homing_orb' | 'shock_mine' | 'pulse_shield' | 'phase_blink';
 
+export const RACE_START_SKILL_LOCK_SECONDS = 3.0;
+
+export function getSkillStartLockRemaining(state: {
+  readonly phase: string;
+  readonly raceElapsed: number;
+}): number {
+  if (state.phase === 'countdown') {
+    return RACE_START_SKILL_LOCK_SECONDS;
+  }
+  if (state.phase === 'racing') {
+    return Math.max(0, RACE_START_SKILL_LOCK_SECONDS - state.raceElapsed);
+  }
+  return 0;
+}
+
 export interface SkillDefinition {
   readonly id: SkillId;
   readonly racerId: string;

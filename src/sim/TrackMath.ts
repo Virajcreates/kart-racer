@@ -306,10 +306,45 @@ const CANYON_MIRAGE_BLUEPRINT: TrackBlueprint = {
   ],
 };
 
+const TEMPLE_CANOPY_BLUEPRINT: TrackBlueprint = {
+  controlPoints: [
+    // Sector 1: Shaded Temple Colonnade (+4m) heading -Z along X = -12
+    { position: vec3(-12, 4.0, 84), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-12, 4.0, -4), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    // Sector 2: Stepped Ziggurat Spiral Climb (+4m -> +26m CCW coil around Ziggurat at (44, -64))
+    { position: vec3(48, 8.2, 8), bank: 0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(120, 13.8, -64), bank: 0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(48, 20.0, -138), bank: 0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-38, 24.8, -124), bank: 0.16, width: DEFAULT_ROAD_WIDTH },
+    // Sector 3: Treetop Stone Viaduct (+26m suspended above jungle canopy)
+    { position: vec3(-94, 26.0, -62), bank: 0.04, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-100, 26.0, 28), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    // Sector 4: Waterfall Gorge Plunge & Flooded Temple Plaza (+26m -> 0.2m -> +4m)
+    { position: vec3(-126, 16.5, 102), bank: 0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-142, 2.5, 166), bank: 0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-76, 0.2, 196), bank: 0.1, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-12, 0.2, 182), bank: 0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(-12, 3.4, 128), bank: 0, width: DEFAULT_ROAD_WIDTH },
+  ],
+  boostPadSpecs: [
+    { tCenter: 0.06, lateralOffset: 0.0, width: 5.0, length: 9.5 },
+    { tCenter: 0.27, lateralOffset: -1.5, width: 5.0, length: 9.5 },
+    { tCenter: 0.54, lateralOffset: 1.5, width: 5.0, length: 9.5 },
+    { tCenter: 0.78, lateralOffset: -2.0, width: 4.5, length: 9.0 },
+  ],
+  energyPadSpecs: [
+    { tCenter: 0.19, lateralOffset: 4.0, width: 4.0, length: 7.5 },
+    { tCenter: 0.41, lateralOffset: -4.0, width: 4.0, length: 7.5 },
+    { tCenter: 0.67, lateralOffset: 4.2, width: 4.0, length: 7.5 },
+    { tCenter: 0.87, lateralOffset: -4.0, width: 4.2, length: 7.5 },
+  ],
+};
+
 const BLUEPRINTS_BY_ID: Record<TrackId, TrackBlueprint> = {
   sunset_circuit: SUNSET_CIRCUIT_BLUEPRINT,
   orbital_tube: ORBITAL_TUBE_BLUEPRINT,
   canyon_mirage: CANYON_MIRAGE_BLUEPRINT,
+  temple_canopy: TEMPLE_CANOPY_BLUEPRINT,
 };
 
 function evaluateRawSpline(

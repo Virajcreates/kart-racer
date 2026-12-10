@@ -14,7 +14,15 @@ export type PropId =
   | 'saguaro_cactus'
   | 'desert_palm'
   | 'desert_boulder_cluster'
-  | 'start_gantry_desert';
+  | 'start_gantry_desert'
+  | 'temple_arch'
+  | 'jungle_tree'
+  | 'stone_totem'
+  | 'ruin_pillar'
+  | 'giant_fern_cluster'
+  | 'start_gantry_jungle'
+  | 'temple_brazier'
+  | 'temple_ziggurat';
 
 export const PROP_IDS: readonly PropId[] = [
   'pine_tree',
@@ -30,6 +38,14 @@ export const PROP_IDS: readonly PropId[] = [
   'desert_palm',
   'desert_boulder_cluster',
   'start_gantry_desert',
+  'temple_arch',
+  'jungle_tree',
+  'stone_totem',
+  'ruin_pillar',
+  'giant_fern_cluster',
+  'start_gantry_jungle',
+  'temple_brazier',
+  'temple_ziggurat',
 ];
 
 export interface MeshPart {

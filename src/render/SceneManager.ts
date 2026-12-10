@@ -233,6 +233,44 @@ export class SceneManager {
       pSand.lookAt(0, 0, 0);
 
       envScene.add(pSun, pHorizon, pSand);
+    } else if (theme === 'temple_canopy') {
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0x0e2a28,
+        side: THREE.BackSide,
+      });
+      disposables.push(domeMat);
+      envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+      const panelGeo = new THREE.PlaneGeometry(12, 7);
+      disposables.push(panelGeo);
+
+      const sunPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffd07a).multiplyScalar(2.0),
+        side: THREE.DoubleSide,
+      });
+      const canopyBounceMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x188f64).multiplyScalar(1.35),
+        side: THREE.DoubleSide,
+      });
+      const mossBounceMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x10331c).multiplyScalar(0.9),
+        side: THREE.DoubleSide,
+      });
+      disposables.push(sunPanelMat, canopyBounceMat, mossBounceMat);
+
+      const pSun = new THREE.Mesh(panelGeo, sunPanelMat);
+      pSun.position.set(6, 7.5, 5);
+      pSun.lookAt(0, 0, 0);
+
+      const pCanopy = new THREE.Mesh(panelGeo, canopyBounceMat);
+      pCanopy.position.set(-6, 5, -5);
+      pCanopy.lookAt(0, 0, 0);
+
+      const pMoss = new THREE.Mesh(panelGeo, mossBounceMat);
+      pMoss.position.set(0, -7, 0);
+      pMoss.lookAt(0, 0, 0);
+
+      envScene.add(pSun, pCanopy, pMoss);
     } else {
       const domeMat = new THREE.MeshBasicMaterial({
         color: 0x5aa8e8,
@@ -280,7 +318,13 @@ export class SceneManager {
     this.envRenderTarget = nextTarget;
     this.scene.environment = nextTarget.texture;
     this.scene.environmentIntensity =
-      theme === 'orbital_tube' ? 0.92 : theme === 'canyon_mirage' ? 0.9 : 0.85;
+      theme === 'orbital_tube'
+        ? 0.92
+        : theme === 'canyon_mirage'
+          ? 0.9
+          : theme === 'temple_canopy'
+            ? 0.78
+            : 0.85;
     if (prevTarget) {
       prevTarget.dispose();
     }
@@ -315,6 +359,20 @@ export class SceneManager {
       this.hemiLight.intensity = 1.0;
       this.sunLight.color.setHex(0xfff1d6);
       this.sunLight.intensity = 2.65;
+    } else if (theme === 'temple_canopy') {
+      const bg = new THREE.Color(0x1c4a40);
+      this.scene.background = bg;
+      this.scene.fog = new THREE.Fog(0x1f5246, 85, 290);
+      this.skyUniforms.topColor.value.setHex(0x0b2626);
+      this.skyUniforms.bottomColor.value.setHex(0x265c4d);
+      this.skyUniforms.nebulaColor.value.setHex(0x168068);
+      this.skyUniforms.nebulaStrength.value = 0.28;
+
+      this.hemiLight.color.setHex(0x5eead4);
+      this.hemiLight.groundColor.setHex(0x16331c);
+      this.hemiLight.intensity = 0.86;
+      this.sunLight.color.setHex(0xffe7b8);
+      this.sunLight.intensity = 1.95;
     } else {
       const bg = new THREE.Color(0x9ed9ff);
       this.scene.background = bg;

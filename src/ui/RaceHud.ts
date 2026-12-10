@@ -1,5 +1,10 @@
 import { TOTAL_LAPS } from '../config/raceConfig.ts';
-import { SKILL_BY_RACER_ID, type SkillId } from '../config/skills.ts';
+import {
+  getSkillStartLockRemaining,
+  RACE_START_SKILL_LOCK_SECONDS,
+  SKILL_BY_RACER_ID,
+  type SkillId,
+} from '../config/skills.ts';
 import type { NetRole } from '../net/Protocol.ts';
 import { getPlayerEntry, type RaceState } from '../sim/RaceSim.ts';
 import type { SkillEvent } from '../sim/SkillSystem.ts';
@@ -83,6 +88,16 @@ export class RaceHud {
 
   private hudVisible = false;
   private resultsOpen = false;
+  private wasStartLocked = true;
+  private unlockAnimPlayed = false;
+  private lastSkillBadgeText = '';
+  private lastSkillSubHtml = '';
+  private lastSkillStroke = '';
+  private lastSkillDashOffset = '';
+  private lastSkillLocked: boolean | null = null;
+  private lastSkillReady: boolean | null = null;
+  private lastSkillActive: boolean | null = null;
+  private lastFinishBannerSec = -1;
   private lastRank = -1;
   private lastRacerCount = -1;
   private lastLap = -1;
@@ -91,6 +106,10 @@ export class RaceHud {
   private lastBannerText = '';
   private lastStandingsSig = '';
   private lastResultsSig = '';
+  private lastResultsTitle = '';
+  private lastResultsRank = -1;
+  private lastResultsCountdown = '';
+  private lastResultsLocked: boolean | null = null;
   private lapBannerTimer = 0;
   private lapBannerText = '';
   private alertTimer = 0;
@@ -444,17 +463,32 @@ export class RaceHud {
 
   public reset(): void {
     this.resultsOpen = false;
+    this.wasStartLocked = true;
+    this.unlockAnimPlayed = false;
+    this.lastSkillBadgeText = '';
+    this.lastSkillSubHtml = '';
+    this.lastSkillStroke = '';
+    this.lastSkillDashOffset = '';
+    this.lastSkillLocked = null;
+    this.lastSkillReady = null;
+    this.lastSkillActive = null;
+    this.lastFinishBannerSec = -1;
     this.lastRank = -1;
     this.lastLap = -1;
     this.lastRespawnCount = 0;
     this.lastBannerText = '';
     this.lastStandingsSig = '';
     this.lastResultsSig = '';
+    this.lastResultsTitle = '';
+    this.lastResultsRank = -1;
+    this.lastResultsCountdown = '';
+    this.lastResultsLocked = null;
     this.lapBannerTimer = 0;
     this.lapBannerText = '';
     this.alertTimer = 0;
     this.alertText = '';
     this.hitFlashTimer = 0;
+    this.skillWidgetEl.classList.remove('is-locked', 'is-ready', 'is-active', 'is-unlock-pop');
     this.bannerEl.style.display = 'none';
     this.wrongWayEl.style.display = 'none';
     this.finishCountdownBannerEl.style.display = 'none';
@@ -782,33 +816,98 @@ export class RaceHud {
         this.skillWidgetEl.style.setProperty('--skill-accent', skillDef.accentCss);
       }
 
+      const startLockRem = getSkillStartLockRemaining(state);
+      const isStartLocked =
+        (state.phase === 'countdown' || state.phase === 'racing') &&
+        startLockRem > 0;
       const cd = kart.skillCooldown;
       const isActive = kart.dashTimer > 0 || kart.shieldTimer > 0 || kart.phaseTimer > 0;
-      const ready = cd <= 0;
+      const ready = !isStartLocked && cd <= 0;
 
-      this.skillWidgetEl.classList.toggle('is-ready', ready && !isActive);
-      this.skillWidgetEl.classList.toggle('is-active', isActive);
-      this.skillRingCircleEl.style.stroke = skillDef.accentCss;
+      if (
+        !this.unlockAnimPlayed &&
+        this.wasStartLocked &&
+        !isStartLocked &&
+        state.phase === 'racing'
+      ) {
+        this.unlockAnimPlayed = true;
+        this.skillWidgetEl.classList.add('is-unlock-pop');
+      }
+      this.wasStartLocked = isStartLocked;
 
-      const frac = ready ? 1 : 1 - Math.min(1, cd / skillDef.cooldownSeconds);
-      const offset = RING_CIRCUMFERENCE * (1 - frac);
-      this.skillRingCircleEl.style.strokeDashoffset = offset.toFixed(2);
+      if (this.lastSkillLocked !== isStartLocked) {
+        this.lastSkillLocked = isStartLocked;
+        this.skillWidgetEl.classList.toggle('is-locked', isStartLocked);
+      }
+      const nextReadyState = ready && !isActive;
+      if (this.lastSkillReady !== nextReadyState) {
+        this.lastSkillReady = nextReadyState;
+        this.skillWidgetEl.classList.toggle('is-ready', nextReadyState);
+      }
+      if (this.lastSkillActive !== isActive) {
+        this.lastSkillActive = isActive;
+        this.skillWidgetEl.classList.toggle('is-active', isActive);
+      }
 
-      if (isActive) {
-        const activeRem = Math.max(kart.dashTimer, kart.shieldTimer, kart.phaseTimer);
-        this.skillTimerBadgeEl.textContent = `${activeRem.toFixed(1)}S`;
-        this.skillSubEl.textContent =
-          kart.dashTimer > 0
-            ? 'DASH ACTIVE!'
-            : kart.phaseTimer > 0
-              ? 'PHASE BLINK!'
-              : 'SHIELD ACTIVE!';
-      } else if (ready) {
-        this.skillTimerBadgeEl.textContent = 'READY';
-        this.skillSubEl.innerHTML = '<kbd>SHIFT</kbd> / <kbd>E</kbd> READY!';
+      let nextStroke: string;
+      let nextOffset: string;
+      let nextBadgeText: string;
+      let nextSubHtml: string;
+
+      if (isStartLocked) {
+        const holdFrac =
+          state.phase === 'countdown'
+            ? 0
+            : 1 - Math.min(1, startLockRem / RACE_START_SKILL_LOCK_SECONDS);
+        nextStroke = '#94a3b8';
+        nextOffset = (RING_CIRCUMFERENCE * (1 - holdFrac)).toFixed(1);
+        nextBadgeText = `${startLockRem.toFixed(1)}S`;
+        nextSubHtml =
+          state.phase === 'countdown'
+            ? 'LOCKED UNTIL GO'
+            : `LOCKED ${startLockRem.toFixed(1)}s`;
       } else {
-        this.skillTimerBadgeEl.textContent = `${cd.toFixed(1)}S`;
-        this.skillSubEl.textContent = 'RECHARGING...';
+        nextStroke = skillDef.accentCss;
+        const frac = ready ? 1 : 1 - Math.min(1, cd / skillDef.cooldownSeconds);
+        nextOffset = (RING_CIRCUMFERENCE * (1 - frac)).toFixed(1);
+
+        if (isActive) {
+          const activeRem = Math.max(kart.dashTimer, kart.shieldTimer, kart.phaseTimer);
+          nextBadgeText = `${activeRem.toFixed(1)}S`;
+          nextSubHtml =
+            kart.dashTimer > 0
+              ? 'DASH ACTIVE!'
+              : kart.phaseTimer > 0
+                ? 'PHASE BLINK!'
+                : 'SHIELD ACTIVE!';
+        } else if (ready) {
+          nextBadgeText = 'READY';
+          nextSubHtml = '<kbd>SHIFT</kbd> / <kbd>E</kbd> READY!';
+        } else {
+          nextBadgeText = `${cd.toFixed(1)}S`;
+          nextSubHtml = 'RECHARGING...';
+        }
+      }
+
+      if (this.lastSkillStroke !== nextStroke) {
+        this.lastSkillStroke = nextStroke;
+        this.skillRingCircleEl.style.stroke = nextStroke;
+      }
+      if (this.lastSkillDashOffset !== nextOffset) {
+        this.lastSkillDashOffset = nextOffset;
+        this.skillRingCircleEl.style.strokeDashoffset = nextOffset;
+      }
+      if (this.lastSkillBadgeText !== nextBadgeText) {
+        this.lastSkillBadgeText = nextBadgeText;
+        this.skillTimerBadgeEl.textContent = nextBadgeText;
+      }
+      if (this.lastSkillSubHtml !== nextSubHtml) {
+        this.lastSkillSubHtml = nextSubHtml;
+        if (ready && !isActive && !isStartLocked) {
+          this.skillSubEl.innerHTML = nextSubHtml;
+        } else {
+          this.skillSubEl.textContent = nextSubHtml;
+        }
       }
     }
 
@@ -829,9 +928,13 @@ export class RaceHud {
       state.finishCountdown !== null;
     if (showFinishCountdown) {
       const secs = Math.max(0, Math.ceil(state.finishCountdown ?? 0));
-      this.finishCountdownBannerEl.innerHTML = `<span>FINISH IN ${secs}S!</span>`;
+      if (secs !== this.lastFinishBannerSec) {
+        this.lastFinishBannerSec = secs;
+        this.finishCountdownBannerEl.innerHTML = `<span>FINISH IN ${secs}S!</span>`;
+      }
       this.finishCountdownBannerEl.style.display = 'block';
-    } else {
+    } else if (this.lastFinishBannerSec !== -1) {
+      this.lastFinishBannerSec = -1;
       this.finishCountdownBannerEl.style.display = 'none';
     }
 
@@ -932,33 +1035,49 @@ export class RaceHud {
     }
 
     if (shouldShowResults) {
-      this.resultsTitleEl.textContent = player.dnf
+      const nextResultsTitle = player.dnf
         ? `${formatOrdinal(player.rank)} PLACE — DNF`
         : player.rank === 1
           ? '1ST PLACE — VICTORY!'
           : `${formatOrdinal(player.rank)} PLACE`;
-      this.resultsTitleEl.dataset.rank = String(player.rank);
+      if (nextResultsTitle !== this.lastResultsTitle) {
+        this.lastResultsTitle = nextResultsTitle;
+        this.resultsTitleEl.textContent = nextResultsTitle;
+      }
+      if (player.rank !== this.lastResultsRank) {
+        this.lastResultsRank = player.rank;
+        this.resultsTitleEl.dataset.rank = String(player.rank);
+      }
 
       const waitingOnline = state.isOnlineMatch && state.phase !== 'finished';
-      if (waitingOnline) {
-        const secs =
-          state.finishCountdown !== null
-            ? Math.max(0, Math.ceil(state.finishCountdown))
-            : 15;
-        this.resultsCountdownEl.textContent = `FINISHING IN ${secs}S — FRIENDS STILL ON TRACK`;
-        this.resultsCountdownEl.style.display = 'inline-flex';
-      } else {
-        this.resultsCountdownEl.style.display = 'none';
+      const nextCountdownText = waitingOnline
+        ? `FINISHING IN ${
+            state.finishCountdown !== null
+              ? Math.max(0, Math.ceil(state.finishCountdown))
+              : 15
+          }S — FRIENDS STILL ON TRACK`
+        : '';
+      if (nextCountdownText !== this.lastResultsCountdown) {
+        this.lastResultsCountdown = nextCountdownText;
+        if (nextCountdownText) {
+          this.resultsCountdownEl.textContent = nextCountdownText;
+          this.resultsCountdownEl.style.display = 'inline-flex';
+        } else {
+          this.resultsCountdownEl.style.display = 'none';
+        }
       }
 
       const lockHostActions = this.netRole === 'host' && waitingOnline;
-      this.restartBtnEl.disabled = lockHostActions;
-      this.changeRacerBtnEl.disabled = lockHostActions;
+      if (this.lastResultsLocked !== lockHostActions) {
+        this.lastResultsLocked = lockHostActions;
+        this.restartBtnEl.disabled = lockHostActions;
+        this.changeRacerBtnEl.disabled = lockHostActions;
+      }
 
       const resultsSig = sorted
         .map(
-          (r) =>
-            `${r.profile.id}:${r.rank}:${r.dnf ? 'D' : r.finishTime !== null ? r.finishTime.toFixed(2) : 'R'}`,
+          (r, idx) =>
+            `${idx}:${r.profile.id}:${r.rank}:${r.finished ? 1 : 0}:${r.dnf ? 'D' : r.finishTime !== null ? r.finishTime.toFixed(2) : 'R'}`,
         )
         .join('|');
       if (resultsSig !== this.lastResultsSig) {

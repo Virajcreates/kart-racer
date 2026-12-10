@@ -13,6 +13,7 @@ import {
   type LineupTuple,
 } from './config/raceConfig.ts';
 import { SettingsStore } from './config/settings.ts';
+import { getSkillStartLockRemaining } from './config/skills.ts';
 import type { TrackId } from './config/tracks.ts';
 import {
   DEFAULT_VEHICLE_TUNING,
@@ -181,6 +182,8 @@ let prevRacePhase = '';
 let prevPlayerLap = 1;
 let prevPlayerFinished = false;
 let finishFanfarePlayed = false;
+let prevSkillStartLocked = true;
+let skillUnlockCuePlayed = false;
 let prevDriftTier: DriftTier = 0;
 let prevBoosting = false;
 let prevWrongWayRespawns = 0;
@@ -196,6 +199,8 @@ function resetAudioTrackers(): void {
   prevPlayerLap = 1;
   prevPlayerFinished = false;
   finishFanfarePlayed = false;
+  prevSkillStartLocked = true;
+  skillUnlockCuePlayed = false;
   prevDriftTier = 0;
   prevBoosting = false;
   prevWrongWayRespawns = 0;
@@ -843,7 +848,12 @@ function applyWorldSnapOnGuest(snap: WorldSnapMsg): void {
   raceState.phase = snap.phase === 'lobby' ? 'countdown' : snap.phase;
   raceState.countdownTimer = snap.countdownTimer;
   raceState.goBannerTimer = snap.goBannerTimer;
-  raceState.raceElapsed = snap.raceElapsed;
+  if (
+    raceState.phase !== 'racing' ||
+    Math.abs(raceState.raceElapsed - snap.raceElapsed) > 0.25
+  ) {
+    raceState.raceElapsed = snap.raceElapsed;
+  }
   raceState.finishCountdown = snap.finishCountdown ?? null;
 
   raceState.skillWorld.orbs.length = 0;
@@ -1184,8 +1194,11 @@ roomManager.setCallbacks({
     if (roomManager.getRole() !== 'host') return;
     const racer = raceState.racers[msg.slot];
     if (!racer || racer.remoteUserId !== userId) return;
-    if (raceState.phase !== 'racing') return;
-    tryActivateSkill(raceState.skillWorld, racer, raceState.racers, track);
+    if (raceState.phase !== 'racing' || getSkillStartLockRemaining(raceState) > 0) return;
+    tryActivateSkill(raceState.skillWorld, racer, raceState.racers, track, {
+      phase: raceState.phase,
+      raceElapsed: raceState.raceElapsed,
+    });
   },
   onWorldSnap: (snap) => {
     if (roomManager.getRole() === 'guest') {
@@ -1502,7 +1515,46 @@ function emitKartParticles(): void {
       }
     }
 
-    if (track.id === 'canyon_mirage' && k.isOffRoad && Math.abs(k.speed) > 8) {
+    if (track.id === 'temple_canopy' && Math.abs(k.speed) > 6 && pos.y < 1.35) {
+      for (const side of [-1, 1] as const) {
+        const rx = pos.x + right.x * side * 0.78 - fwd.x * 0.92;
+        const ry = pos.y + 0.16;
+        const rz = pos.z + right.z * side * 0.78 - fwd.z * 0.92;
+        // Frothy white-cyan mist plume
+        particlePool.spawn(
+          rx + (Math.random() - 0.5) * 0.2,
+          ry + 0.06,
+          rz + (Math.random() - 0.5) * 0.2,
+          -fwd.x * 4.2 + right.x * side * (2.4 + Math.random() * 1.8),
+          2.2 + Math.random() * 2.0,
+          -fwd.z * 4.2 + right.z * side * (2.4 + Math.random() * 1.8),
+          0xe0f2fe,
+          1.05,
+          1.6,
+          0.34,
+          -8.5,
+        );
+        // Heavier aqua rooster-tail droplets arcing behind rear tires
+        particlePool.spawn(
+          rx + (Math.random() - 0.5) * 0.18,
+          ry,
+          rz + (Math.random() - 0.5) * 0.18,
+          -fwd.x * 5.2 + right.x * side * (1.8 + Math.random() * 2.2),
+          3.2 + Math.random() * 2.4,
+          -fwd.z * 5.2 + right.z * side * (1.8 + Math.random() * 2.2),
+          0x22d3ee,
+          0.82,
+          0.18,
+          0.4,
+          -14.5,
+        );
+      }
+    } else if (
+      (track.id === 'canyon_mirage' || track.id === 'temple_canopy') &&
+      k.isOffRoad &&
+      Math.abs(k.speed) > 8
+    ) {
+      const dustHex = track.id === 'temple_canopy' ? 0x5c4a32 : 0xd9a66c;
       for (const side of [-1, 1] as const) {
         const dx = pos.x + right.x * side * 0.72 - fwd.x * 0.82;
         const dy = pos.y + 0.16;
@@ -1514,7 +1566,7 @@ function emitKartParticles(): void {
           -fwd.x * 3.5 + (Math.random() - 0.5) * 2.2,
           1.2 + Math.random() * 1.6,
           -fwd.z * 3.5 + (Math.random() - 0.5) * 2.2,
-          0xd9a66c,
+          dustHex,
           1.15,
           1.75,
           0.34,
@@ -1653,7 +1705,10 @@ sceneManager.start((dt, elapsed) => {
 
   // 3. Active Race / Pause / Results Mode
   const allowDrivingInput = topScreen === 'RACING';
-  if (allowDrivingInput && inputSampler.consumeResetPressed()) {
+  if (
+    (allowDrivingInput || (topScreen === 'RESULTS' && netRole === 'offline')) &&
+    inputSampler.consumeResetPressed()
+  ) {
     if (netRole === 'offline') {
       restartSoloRace();
     } else if (netRole === 'host') {
@@ -1671,7 +1726,11 @@ sceneManager.start((dt, elapsed) => {
     if (netRole === 'guest') {
       const skillPressed = input.skill && !guestSkillWasPressed;
       guestSkillWasPressed = input.skill;
-      if (skillPressed && raceState.phase === 'racing') {
+      if (
+        skillPressed &&
+        raceState.phase === 'racing' &&
+        getSkillStartLockRemaining(raceState) <= 0
+      ) {
         const localPlayer = getPlayerEntry(raceState);
         if (localPlayer.kart.skillCooldown <= 0 && localPlayer.kart.spinoutTimer <= 0) {
           roomManager.sendSkillReq({
@@ -1746,6 +1805,18 @@ sceneManager.start((dt, elapsed) => {
     } else if (raceState.phase === 'racing' && prevRacePhase === 'countdown') {
       audioEngine.playCountdownBeep(true);
     }
+
+    const skillStartLockedNow = getSkillStartLockRemaining(raceState) > 0;
+    if (
+      !skillUnlockCuePlayed &&
+      prevSkillStartLocked &&
+      !skillStartLockedNow &&
+      raceState.phase === 'racing'
+    ) {
+      skillUnlockCuePlayed = true;
+      audioEngine.playUiToggle();
+    }
+    prevSkillStartLocked = skillStartLockedNow;
 
     if (
       !finishFanfarePlayed &&

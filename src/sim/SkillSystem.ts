@@ -1,5 +1,9 @@
 import type { RacerProfile } from '../config/raceConfig.ts';
-import { SKILL_BY_RACER_ID, SKILLS_BY_ID } from '../config/skills.ts';
+import {
+  RACE_START_SKILL_LOCK_SECONDS,
+  SKILL_BY_RACER_ID,
+  SKILLS_BY_ID,
+} from '../config/skills.ts';
 import { DEFAULT_VEHICLE_TUNING } from '../config/vehicleTuning.ts';
 import { forwardFromYaw, yawFromForwardXZ, type KartState } from './KartSim.ts';
 import {
@@ -183,12 +187,27 @@ function applySpinoutHit(
   victim.kart.driftTier = 0;
 }
 
+export interface SkillActivationContext {
+  readonly phase?: 'countdown' | 'racing' | 'finished';
+  readonly raceElapsed?: number;
+  readonly ignoreStartLock?: boolean;
+}
+
 export function tryActivateSkill(
   world: SkillWorldState,
   caster: SkillRacerRef,
   racers: readonly SkillRacerRef[],
   track: TrackData,
+  context?: SkillActivationContext,
 ): boolean {
+  if (!context?.ignoreStartLock) {
+    if (context?.phase && context.phase !== 'racing') {
+      return false;
+    }
+    if ((context?.raceElapsed ?? 0) < RACE_START_SKILL_LOCK_SECONDS) {
+      return false;
+    }
+  }
   if (caster.finished) return false;
   if (caster.kart.skillCooldown > 0 || caster.kart.spinoutTimer > 0) {
     return false;

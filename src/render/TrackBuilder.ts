@@ -326,29 +326,154 @@ function createDesertRoadTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createJungleGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#26532c';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Dappled moss & fern undergrowth blotches
+  for (let i = 0; i < 160; i++) {
+    const x = (i * 67 + 13) % 256;
+    const y = (i * 113 + 29) % 256;
+    const rad = 8 + (i % 12);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(64, 134, 62, 0.14)' : 'rgba(22, 52, 28, 0.18)';
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 89) % 256;
+    const y = (i * 151) % 256;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(134,239,172,0.06)' : 'rgba(14,32,16,0.10)';
+    ctx.fillRect(x, y, 2, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(64, 64);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createJungleRoadTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Ancient weathered mossy basalt mortar base
+  ctx.fillStyle = '#2d352d';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Carved interlocking ancient stone flagstone pavers
+  const rows = 8;
+  const cols = 6;
+  const rowH = 512 / rows;
+  const colW = 512 / cols;
+  for (let r = 0; r < rows; r++) {
+    const stagger = (r % 2) * (colW * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * colW + stagger;
+      const by = r * rowH;
+      const shade = ((r * 7 + c * 13 + 32) % 5) * 6;
+      const cr = 68 + shade;
+      const cg = 74 + shade;
+      const cb = 65 + Math.floor(shade * 0.8);
+      ctx.fillStyle = `rgb(${cr}, ${cg}, ${cb})`;
+      ctx.fillRect(bx + 3, by + 3, colW - 6, rowH - 6);
+    }
+  }
+
+  // Worn central wheel tracks darkening center stones slightly
+  const leftTrack = ctx.createLinearGradient(115, 0, 225, 0);
+  leftTrack.addColorStop(0, 'rgba(18, 22, 18, 0)');
+  leftTrack.addColorStop(0.5, 'rgba(18, 22, 18, 0.24)');
+  leftTrack.addColorStop(1, 'rgba(18, 22, 18, 0)');
+  ctx.fillStyle = leftTrack;
+  ctx.fillRect(115, 0, 110, 512);
+
+  const rightTrack = ctx.createLinearGradient(287, 0, 397, 0);
+  rightTrack.addColorStop(0, 'rgba(18, 22, 18, 0)');
+  rightTrack.addColorStop(0.5, 'rgba(18, 22, 18, 0.24)');
+  rightTrack.addColorStop(1, 'rgba(18, 22, 18, 0)');
+  ctx.fillStyle = rightTrack;
+  ctx.fillRect(287, 0, 110, 512);
+
+  // Encroaching lush moss along outer stone edges
+  const leftMoss = ctx.createLinearGradient(0, 0, 74, 0);
+  leftMoss.addColorStop(0, 'rgba(46, 122, 58, 0.55)');
+  leftMoss.addColorStop(0.65, 'rgba(46, 122, 58, 0.14)');
+  leftMoss.addColorStop(1, 'rgba(46, 122, 58, 0)');
+  ctx.fillStyle = leftMoss;
+  ctx.fillRect(0, 0, 74, 512);
+
+  const rightMoss = ctx.createLinearGradient(512, 0, 438, 0);
+  rightMoss.addColorStop(0, 'rgba(46, 122, 58, 0.55)');
+  rightMoss.addColorStop(0.65, 'rgba(46, 122, 58, 0.14)');
+  rightMoss.addColorStop(1, 'rgba(46, 122, 58, 0)');
+  ctx.fillStyle = rightMoss;
+  ctx.fillRect(438, 0, 74, 512);
+
+  // Crisp carved ancient gold & jade border inlays
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+  ctx.fillRect(11, 0, 10, 512);
+  ctx.fillRect(491, 0, 10, 512);
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.78)';
+  ctx.fillRect(25, 0, 4, 512);
+  ctx.fillRect(483, 0, 4, 512);
+
+  // Carved jade-gold centerline dashes
+  ctx.fillStyle = 'rgba(52, 211, 153, 0.76)';
+  ctx.fillRect(251, 32, 10, 188);
+  ctx.fillRect(251, 288, 10, 188);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
   const isOrbital = theme === 'orbital_tube';
   const isCanyon = theme === 'canyon_mirage';
+  const isTemple = theme === 'temple_canopy';
   const baseBg = isOrbital
     ? new THREE.Color(0.03, 0.1, 0.2)
     : isCanyon
       ? new THREE.Color(0x281406)
-      : new THREE.Color(0x111c16);
+      : isTemple
+        ? new THREE.Color(0x062419)
+        : new THREE.Color(0x111c16);
   const chevStart = isOrbital
     ? new THREE.Color(1.0, 0.84, 0.15)
     : isCanyon
       ? new THREE.Color(0xf59e0b)
-      : new THREE.Color(0x22c55e);
+      : isTemple
+        ? new THREE.Color(0x10b981)
+        : new THREE.Color(0x22c55e);
   const chevCore = isOrbital
     ? new THREE.Color(0.0, 0.95, 1.0)
     : isCanyon
       ? new THREE.Color(0xfef08a)
-      : new THREE.Color(0x86efac);
+      : isTemple
+        ? new THREE.Color(0xfde047)
+        : new THREE.Color(0x86efac);
   const borderCol = isOrbital
     ? new THREE.Color(0.0, 0.95, 1.0)
     : isCanyon
       ? new THREE.Color(0xfbbf24)
-      : new THREE.Color(0x22c55e);
+      : isTemple
+        ? new THREE.Color(0x34d399)
+        : new THREE.Color(0x22c55e);
 
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -357,9 +482,9 @@ function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
       uChevStart: { value: chevStart },
       uChevCore: { value: chevCore },
       uBorderCol: { value: borderCol },
-      uChevGain: { value: isOrbital ? 1.22 : isCanyon ? 1.18 : 0.96 },
-      uBorderGain: { value: isOrbital ? 1.1 : isCanyon ? 0.95 : 0.55 },
-      uBorderMix: { value: isOrbital ? 0.9 : isCanyon ? 0.85 : 0.65 },
+      uChevGain: { value: isOrbital ? 1.22 : isCanyon || isTemple ? 1.18 : 0.96 },
+      uBorderGain: { value: isOrbital ? 1.1 : isCanyon || isTemple ? 0.95 : 0.55 },
+      uBorderMix: { value: isOrbital ? 0.9 : isCanyon || isTemple ? 0.85 : 0.65 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -404,13 +529,38 @@ function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
 
 function createEnergyPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
   const isCanyon = theme === 'canyon_mirage';
+  const isTemple = theme === 'temple_canopy';
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uBaseBg: { value: isCanyon ? new THREE.Color(0x061b26) : new THREE.Color(0.09, 0.03, 0.2) },
-      uRingCol: { value: isCanyon ? new THREE.Color(0x06b6d4) : new THREE.Color(0.68, 0.34, 0.98) },
-      uCoreCol: { value: isCanyon ? new THREE.Color(0xc084fc) : new THREE.Color(0.88, 0.52, 1.0) },
-      uAccentCol: { value: isCanyon ? new THREE.Color(0xa855f7) : new THREE.Color(0.2, 0.9, 0.65) },
+      uBaseBg: {
+        value: isCanyon
+          ? new THREE.Color(0x061b26)
+          : isTemple
+            ? new THREE.Color(0x160929)
+            : new THREE.Color(0.09, 0.03, 0.2),
+      },
+      uRingCol: {
+        value: isCanyon
+          ? new THREE.Color(0x06b6d4)
+          : isTemple
+            ? new THREE.Color(0xa855f7)
+            : new THREE.Color(0.68, 0.34, 0.98),
+      },
+      uCoreCol: {
+        value: isCanyon
+          ? new THREE.Color(0xc084fc)
+          : isTemple
+            ? new THREE.Color(0x22d3ee)
+            : new THREE.Color(0.88, 0.52, 1.0),
+      },
+      uAccentCol: {
+        value: isCanyon
+          ? new THREE.Color(0xa855f7)
+          : isTemple
+            ? new THREE.Color(0x38bdf8)
+            : new THREE.Color(0.2, 0.9, 0.65),
+      },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -446,6 +596,200 @@ function createEnergyPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
         col += uCoreCol * core * (0.65 + 0.25 * sin(uTime * 6.0));
         col = mix(col, uRingCol * 1.1, border * 0.9);
         gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+function createFloodedCourtyardWaterShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        // Feathered organic puddle transition over first & last 12% of flooded courtyard
+        float edgeWave = sin(vUv.x * 16.0 + vWorldPos.z * 0.25) * 0.036 + cos(vUv.x * 10.0 - vWorldPos.x * 0.2) * 0.024;
+        float endFeather = smoothstep(0.0, 0.12, vUv.y + edgeWave) * (1.0 - smoothstep(0.88, 1.0, vUv.y + edgeWave));
+
+        // Cross-flowing courtyard water current (waterfall side -> basin) with organic UV warp
+        float warp = sin(vWorldPos.z * 0.35 + uTime * 1.9) * 0.09 + cos(vWorldPos.x * 0.28 - uTime * 1.4) * 0.07;
+        float crossFlow1 = sin((vUv.x * 26.0 - uTime * 4.2) + warp * 8.0 + sin(vWorldPos.x * 0.42 + uTime * 1.6));
+        float crossFlow2 = cos((vUv.x * 15.0 - uTime * 2.7) - vWorldPos.z * 0.45 + warp * 5.0);
+        float flowCrest = smoothstep(0.25, 0.92, 0.5 + 0.5 * (crossFlow1 * 0.62 + crossFlow2 * 0.38));
+
+        // Dual-layer caustics + crisp sun/sky specular sparkles
+        float c1 = sin(vWorldPos.x * 1.15 - uTime * 2.2 + warp * 6.0);
+        float c2 = cos(vWorldPos.z * 1.25 + uTime * 1.85 - warp * 5.0);
+        float caustic = pow(clamp(0.5 + 0.5 * (c1 * c2), 0.0, 1.0), 3.6);
+        float sparkleRaw = clamp(0.5 + 0.5 * sin(vWorldPos.x * 2.1 + uTime * 3.8 + crossFlow1 * 1.7) * cos(vWorldPos.z * 1.9 - uTime * 3.1), 0.0, 1.0);
+        float sparkle = pow(sparkleRaw, 24.0);
+
+        // Animated shoreline foam lapping along both stone curbs (uv.x near 0.0 and 1.0)
+        float foamNoise = 0.032 * sin(vUv.y * 85.0 + uTime * 3.6) + 0.018 * cos(vUv.y * 42.0 - uTime * 2.4);
+        float leftFoam = 1.0 - smoothstep(0.012, 0.095 + foamNoise, vUv.x);
+        float rightFoam = 1.0 - smoothstep(0.012, 0.095 - foamNoise, 1.0 - vUv.x);
+        float curbFoam = clamp(leftFoam + rightFoam, 0.0, 1.0);
+
+        // Grazing Fresnel sky reflection
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 N = normalize(vWorldNormal);
+        float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.6);
+
+        vec3 wetDarkStone = vec3(0.025, 0.16, 0.16);
+        vec3 aquaCurrent = vec3(0.08, 0.58, 0.58);
+        vec3 skySheen = mix(vec3(0.32, 0.86, 0.78), vec3(1.0, 0.92, 0.68), fresnel * 0.68);
+        vec3 foamCol = vec3(0.86, 0.99, 0.98);
+
+        vec3 col = mix(wetDarkStone, aquaCurrent, flowCrest * 0.68);
+        col = mix(col, skySheen, clamp(fresnel * 0.9, 0.0, 0.92));
+        col += vec3(0.847, 1.0, 0.973) * caustic * 0.45;
+        col += vec3(0.95, 1.0, 0.96) * sparkle * 1.35;
+        col = mix(col, foamCol, curbFoam * 0.78);
+
+        float centerAlpha = 0.42 + flowCrest * 0.12 + fresnel * 0.30 + curbFoam * 0.35;
+        float alpha = clamp(centerAlpha * endFeather, 0.0, 0.88);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+function createJungleGorgePoolShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float w1 = sin(vWorldPos.x * 0.38 + uTime * 1.8) * cos(vWorldPos.z * 0.36 - uTime * 1.4);
+        float w2 = sin((vWorldPos.x + vWorldPos.z) * 0.52 - uTime * 2.1);
+        float ripple = 0.5 + 0.5 * (w1 * 0.6 + w2 * 0.4);
+
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0);
+        float glint = pow(smoothstep(0.62, 0.98, ripple), 3.2);
+
+        vec3 deepCenter = vec3(0.020, 0.220, 0.192);  // #053831
+        vec3 midJade = vec3(0.059, 0.463, 0.431);     // #0f766e
+        vec3 shoreFoam = vec3(0.369, 0.918, 0.831);   // #5eead4
+
+        vec3 col = mix(deepCenter, midJade, smoothstep(0.15, 0.78, r) * 0.75 + ripple * 0.22);
+        col = mix(col, vec3(0.35, 0.78, 0.68), fresnel * 0.45);
+        col += vec3(0.95, 0.94, 0.76) * glint * 0.40;
+        float shoreBand = smoothstep(0.76, 0.97, r + sin(atan(p.y, p.x) * 8.0 + uTime) * 0.03);
+        col = mix(col, shoreFoam, shoreBand * 0.52);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+function createWaterfallSplashRingShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+
+        float ring1 = fract(r * 2.2 - uTime * 1.15);
+        float band1 = smoothstep(0.12, 0.30, ring1) * (1.0 - smoothstep(0.45, 0.72, ring1));
+        float churn = 0.55 + 0.45 * sin(ang * 7.0 + uTime * 5.0 + r * 6.0);
+        float coreFoam = smoothstep(0.45, 0.05, r);
+        float outerFade = 1.0 - smoothstep(0.55, 0.98, r);
+
+        vec3 foam = mix(vec3(0.37, 0.92, 0.85), vec3(0.94, 1.0, 0.99), clamp(coreFoam + band1 * 0.65, 0.0, 1.0));
+        float alpha = clamp((coreFoam * 0.75 + band1 * churn * 0.68) * outerFade, 0.0, 0.88);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(foam, alpha);
+      }
+    `,
+  });
+}
+
+function createBrazierFlameShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float sway = sin(uTime * 11.0 + vUv.y * 5.0) * 0.14 * vUv.y;
+        p.x += sway;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float flicker = 0.78 + 0.22 * sin(uTime * 18.0 + vUv.y * 8.0);
+        float dx = abs(vUv.x - 0.5) * 2.0;
+        float taper = mix(0.9, 0.15, vUv.y);
+        float shape = (1.0 - smoothstep(taper * 0.35, taper, dx)) * smoothstep(0.0, 0.15, vUv.y) * (1.0 - smoothstep(0.68, 1.0, vUv.y));
+        vec3 outerOrange = vec3(1.0, 0.38, 0.04);
+        vec3 innerGold = vec3(1.0, 0.92, 0.45);
+        vec3 col = mix(outerOrange, innerGold, smoothstep(0.5, 0.0, dx) * (1.0 - vUv.y * 0.5)) * (1.35 * flicker);
+        gl_FragColor = vec4(col, shape * 0.92);
       }
     `,
   });
@@ -487,6 +831,47 @@ function createOasisWaterShaderMaterial(): THREE.ShaderMaterial {
         float shore = smoothstep(0.84, 0.99, r);
         col = mix(col, shoreFoam, shore * 0.55);
         gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+function createJungleWaterfallShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float edgeFeatherX = smoothstep(0.0, 0.22, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
+        float topFeather = smoothstep(1.0, 0.92, vUv.y);
+        float flowSlow = fract(vUv.y * 3.2 + uTime * 1.45 + sin(vUv.x * 11.0) * 0.25);
+        float flowFast = fract(vUv.y * 6.0 + uTime * 2.75 + vUv.x * 1.8);
+        float streak1 = smoothstep(0.28, 0.82, 1.0 - abs(flowSlow - 0.5) * 2.0);
+        float streak2 = smoothstep(0.42, 0.94, 1.0 - abs(flowFast - 0.5) * 2.0);
+        float sideFade = 0.65 + 0.35 * sin(vUv.x * 18.0 + uTime * 2.0);
+        float crestLip = smoothstep(0.76, 0.91, vUv.y) * (1.0 - smoothstep(0.92, 1.0, vUv.y));
+        float splashBase = pow(1.0 - clamp(vUv.y, 0.0, 1.0), 2.2);
+
+        vec3 waterBody = mix(vec3(0.059, 0.463, 0.431), vec3(0.176, 0.831, 0.749), streak1 * 0.65);
+        vec3 foamWhite = vec3(0.925, 0.996, 1.0);
+        float foamMix = clamp(streak2 * 0.55 * sideFade + crestLip * 0.85 + splashBase * 0.85, 0.0, 1.0);
+        vec3 col = mix(waterBody, foamWhite, foamMix);
+        float alpha = clamp((0.52 + streak1 * 0.22 + foamMix * 0.32) * edgeFeatherX * (0.25 + 0.75 * topFeather), 0.0, 0.92);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
@@ -918,6 +1303,7 @@ interface CurbTerrainPalette {
   readonly barrierB: readonly [number, number, number];
   readonly shoulderExtra: number;
   readonly skirtBottomY: number;
+  readonly maxSkirtDrop?: number;
 }
 
 const SUNSET_CURB_PALETTE: CurbTerrainPalette = {
@@ -938,6 +1324,17 @@ const CANYON_CURB_PALETTE: CurbTerrainPalette = {
   barrierB: [0.86, 0.52, 0.12],
   shoulderExtra: 1.65,
   skirtBottomY: -5.5,
+};
+
+const TEMPLE_CURB_PALETTE: CurbTerrainPalette = {
+  curbA: [0.14, 0.56, 0.34],
+  curbB: [0.84, 0.73, 0.42],
+  shoulder: [0.24, 0.38, 0.2],
+  barrierA: [0.29, 0.33, 0.3],
+  barrierB: [0.44, 0.52, 0.36],
+  shoulderExtra: 1.45,
+  skirtBottomY: -3.8,
+  maxSkirtDrop: 2.35,
 };
 
 function buildLandCurbsAndSkirtGeometry(
@@ -1018,8 +1415,17 @@ function buildLandCurbsAndSkirtGeometry(
     const rWallTop1 = addVec3(rShOuter1, scaleVec3(s1.up, BARRIER_HEIGHT));
     pushQuad(barrierPositions, barrierColors, rShOuter0, rWallTop0, rShOuter1, rWallTop1, br, bg, bb);
 
-    const lBase0: Vec3 = { x: lShOuter0.x, y: palette.skirtBottomY, z: lShOuter0.z };
-    const lBase1: Vec3 = { x: lShOuter1.x, y: palette.skirtBottomY, z: lShOuter1.z };
+    const baseY0 =
+      palette.maxSkirtDrop !== undefined
+        ? Math.max(palette.skirtBottomY, s0.position.y - palette.maxSkirtDrop)
+        : palette.skirtBottomY;
+    const baseY1 =
+      palette.maxSkirtDrop !== undefined
+        ? Math.max(palette.skirtBottomY, s1.position.y - palette.maxSkirtDrop)
+        : palette.skirtBottomY;
+
+    const lBase0: Vec3 = { x: lShOuter0.x, y: baseY0, z: lShOuter0.z };
+    const lBase1: Vec3 = { x: lShOuter1.x, y: baseY1, z: lShOuter1.z };
     skirtPositions.push(
       lBase0.x, lBase0.y, lBase0.z,
       lBase1.x, lBase1.y, lBase1.z,
@@ -1029,8 +1435,8 @@ function buildLandCurbsAndSkirtGeometry(
       lWallTop1.x, lWallTop1.y, lWallTop1.z,
     );
 
-    const rBase0: Vec3 = { x: rShOuter0.x, y: palette.skirtBottomY, z: rShOuter0.z };
-    const rBase1: Vec3 = { x: rShOuter1.x, y: palette.skirtBottomY, z: rShOuter1.z };
+    const rBase0: Vec3 = { x: rShOuter0.x, y: baseY0, z: rShOuter0.z };
+    const rBase1: Vec3 = { x: rShOuter1.x, y: baseY1, z: rShOuter1.z };
     skirtPositions.push(
       rWallTop0.x, rWallTop0.y, rWallTop0.z,
       rBase0.x, rBase0.y, rBase0.z,
@@ -1101,6 +1507,126 @@ function sampleDesertTerrainHeight(
     return floor + (Math.min(rawY, trackSafeFloor + smooth * 14) - floor) * smooth;
   }
   return rawY;
+}
+
+function sampleJungleTerrainHeight(
+  track: TrackData,
+  x: number,
+  z: number,
+  zigX: number,
+  zigZ: number,
+): number {
+  const wave =
+    Math.sin(x * 0.02 + 0.5) * Math.cos(z * 0.018 - 0.3) * 3.8 +
+    Math.sin((x - z) * 0.015) * 1.9;
+
+  // Keep central Ziggurat courtyard floor level and sunken Flooded Courtyard basin around y = -0.35
+  const dZig = Math.hypot(x - zigX, z - zigZ);
+  let courtyardFlatten = 0;
+  if (dZig < 56) {
+    courtyardFlatten = Math.max(0, Math.min(1, 1 - (dZig - 28) / 28));
+  }
+
+  const q = queryClosestTrackPoint(track, { x, y: 0, z });
+  const clearRadius = q.roadWidth * 0.5 + 8.5;
+  const blendRadius = clearRadius + 18.0;
+  const dist = q.distanceFromCenter;
+  const rawY = Math.max(-2.8, wave * (1 - courtyardFlatten * 0.85) - courtyardFlatten * 1.1);
+  const trackSafeFloor = q.point.y - 0.8;
+
+  if (dist <= clearRadius) {
+    // Low corridor floor beneath elevated viaduct showcases jungle canopy underneath
+    return Math.min(trackSafeFloor, q.point.y > 6.5 ? -1.4 : -0.35);
+  }
+  if (dist < blendRadius) {
+    const blend = (dist - clearRadius) / (blendRadius - clearRadius);
+    const smooth = blend * blend * (3 - 2 * blend);
+    const floor = Math.min(trackSafeFloor, q.point.y > 6.5 ? -1.4 : -0.35);
+    return floor + (Math.min(rawY, trackSafeFloor + smooth * 12) - floor) * smooth;
+  }
+  return rawY;
+}
+
+function buildJungleValleyTerrainGeometry(
+  track: TrackData,
+  zigX: number,
+  zigZ: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(920, 920, 80, 80);
+  geo.rotateX(-Math.PI / 2);
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vz = posAttr.getZ(i);
+    posAttr.setY(i, sampleJungleTerrainHeight(track, vx, vz, zigX, zigZ));
+  }
+  posAttr.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildFloodedRoadWaterGeometry(
+  samples: readonly TrackSample[],
+  tStart: number,
+  tEnd: number,
+): THREE.BufferGeometry {
+  const n = samples.length;
+  const iStart = Math.max(0, Math.floor(tStart * n));
+  const iEnd = Math.min(n - 1, Math.ceil(tEnd * n));
+  const count = Math.max(2, iEnd - iStart + 1);
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let idx = 0; idx < count; idx++) {
+    const s = samples[iStart + idx];
+    const frac = idx / Math.max(1, count - 1);
+    const halfW = s.roadWidth * 0.5;
+    const center = addVec3(s.position, scaleVec3(s.up, 0.035));
+    const left = subOffset(center, s.right, halfW);
+    const right = addVec3(center, scaleVec3(s.right, halfW));
+
+    positions.push(left.x, left.y, left.z, right.x, right.y, right.z);
+    normals.push(s.up.x, s.up.y, s.up.z, s.up.x, s.up.y, s.up.z);
+    uvs.push(0, frac, 1, frac);
+
+    if (idx < count - 1) {
+      const a = idx * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function buildCurvedWaterfallGeometry(width: number, height: number): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 6, 12);
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  const halfH = height * 0.5;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const v = (y + halfH) / height; // 0 = bottom plunge, 1 = top crest
+    // Tuck upper crest back into basalt cliff & bow/flare cascade smoothly into pool
+    const curveZ =
+      v > 0.78
+        ? -Math.pow((v - 0.78) / 0.22, 1.6) * 2.2 + 0.65
+        : (1 - v) * 2.0 + Math.sin(v * Math.PI) * 0.85;
+    const flareX = x * (1.26 - v * 0.34);
+    posAttr.setXYZ(i, flareX, y, curveZ);
+  }
+  posAttr.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildDesertDuneTerrainGeometry(
@@ -1351,7 +1877,13 @@ function buildInstancedPropGroup(
   propLoader: PropLoader,
   propId: PropId,
   transforms: readonly THREE.Matrix4[],
-  options: { castShadow: boolean; receiveShadow: boolean; namePrefix: string },
+  options: {
+    castShadow: boolean;
+    receiveShadow: boolean;
+    namePrefix: string;
+    instanceColors?: readonly THREE.Color[];
+    colorMaterialPattern?: RegExp;
+  },
 ): { group: THREE.Group; instances: THREE.InstancedMesh[] } | null {
   const parts = propLoader.extractMeshParts(propId);
   if (parts.length === 0 || transforms.length === 0) return null;
@@ -1360,6 +1892,7 @@ function buildInstancedPropGroup(
   container.name = options.namePrefix;
   const instances: THREE.InstancedMesh[] = [];
   const combined = new THREE.Matrix4();
+  const whiteColor = new THREE.Color(0xffffff);
 
   for (let pIdx = 0; pIdx < parts.length; pIdx++) {
     const part = parts[pIdx];
@@ -1368,11 +1901,24 @@ function buildInstancedPropGroup(
     inst.castShadow = options.castShadow;
     inst.receiveShadow = options.receiveShadow;
 
+    const applyColor =
+      options.instanceColors &&
+      options.instanceColors.length === transforms.length &&
+      (!options.colorMaterialPattern || options.colorMaterialPattern.test(part.material.name));
+
     for (let i = 0; i < transforms.length; i++) {
       combined.multiplyMatrices(transforms[i], part.localMatrix);
       inst.setMatrixAt(i, combined);
+      if (applyColor) {
+        inst.setColorAt(i, options.instanceColors![i]);
+      } else if (options.instanceColors) {
+        inst.setColorAt(i, whiteColor);
+      }
     }
     inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) {
+      inst.instanceColor.needsUpdate = true;
+    }
     container.add(inst);
     instances.push(inst);
   }
@@ -1401,13 +1947,16 @@ export function buildTrackScene(
 
   const isOrbital = track.id === 'orbital_tube';
   const isCanyon = track.id === 'canyon_mirage';
+  const isTemple = track.id === 'temple_canopy';
 
   // 1. Road ribbon
   const roadTex = isOrbital
     ? createSpaceDeckTexture()
     : isCanyon
       ? createDesertRoadTexture()
-      : createRoadTexture();
+      : isTemple
+        ? createJungleRoadTexture()
+        : createRoadTexture();
   textures.push(roadTex);
   const roadGeo = isOrbital
     ? buildSplitRoadRibbonGeometry(renderSamples, track.totalLength, TUBE_GLASS_STRIP_HALF_W)
@@ -1415,7 +1964,7 @@ export function buildTrackScene(
   geometries.push(roadGeo);
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadTex,
-    roughness: isOrbital ? 0.45 : isCanyon ? 0.88 : 0.85,
+    roughness: isOrbital ? 0.45 : isCanyon || isTemple ? 0.88 : 0.85,
     metalness: isOrbital ? 0.32 : 0.05,
   });
   materials.push(roadMat);
@@ -1478,9 +2027,9 @@ export function buildTrackScene(
     const pillarGeo = new THREE.BoxGeometry(0.7, 6.2, 0.7);
     const bannerGeo = new THREE.BoxGeometry(startSample.roadWidth + 2.4, 1.4, 0.6);
     const pillarMat = new THREE.MeshStandardMaterial({
-      color: isOrbital ? 0x06b6d4 : isCanyon ? 0x6d4528 : 0xd93838,
-      emissive: isOrbital ? 0x064e63 : 0x000000,
-      roughness: isCanyon ? 0.82 : 0.45,
+      color: isOrbital ? 0x06b6d4 : isCanyon ? 0x6d4528 : isTemple ? 0x4f564d : 0xd93838,
+      emissive: isOrbital ? 0x064e63 : isTemple ? 0x064e3b : 0x000000,
+      roughness: isCanyon || isTemple ? 0.84 : 0.45,
     });
     const bannerMat = new THREE.MeshStandardMaterial({
       map: checkerTex,
@@ -1528,9 +2077,17 @@ export function buildTrackScene(
       (fallback.gantryGroup.children[2] as THREE.Mesh).material as THREE.Material,
     );
   } else {
-    const gantryPropId: PropId = isCanyon ? 'start_gantry_desert' : 'start_gantry_sunset';
+    const gantryPropId: PropId = isCanyon
+      ? 'start_gantry_desert'
+      : isTemple
+        ? 'start_gantry_jungle'
+        : 'start_gantry_sunset';
     const mountGantryGlb = (model: THREE.Group) => {
-      model.name = isCanyon ? 'start-gantry-desert' : 'start-gantry-sunset';
+      model.name = isCanyon
+        ? 'start-gantry-desert'
+        : isTemple
+          ? 'start-gantry-jungle'
+          : 'start-gantry-sunset';
       model.position.copy(toThreeVec(startSample.position));
       model.quaternion.setFromRotationMatrix(startBasis);
       model.traverse((obj) => {
@@ -1804,6 +2361,390 @@ export function buildTrackScene(
       castShadow: true,
       receiveShadow: true,
       namePrefix: 'canyon-boulders',
+    });
+  } else if (isTemple) {
+    // --- TEMPLE CANOPY (ZIGGURAT SPIRAL CLIMB, TREETOP VIADUCT & FLOODED COURTYARD) ---
+    const zigX = 44;
+    const zigZ = -64;
+
+    const jungleTex = createJungleGroundTexture();
+    textures.push(jungleTex);
+    const groundGeo = buildJungleValleyTerrainGeometry(track, zigX, zigZ);
+    geometries.push(groundGeo);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: jungleTex,
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+    materials.push(groundMat);
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.name = 'jungle-ground';
+    groundMesh.receiveShadow = true;
+    group.add(groundMesh);
+
+    // 1) Surface-conforming Flooded Stone Road Overlay (uses exact renderSamples + polygonOffset)
+    const floodedRoadGeo = buildFloodedRoadWaterGeometry(renderSamples, 0.72, 0.91);
+    geometries.push(floodedRoadGeo);
+    const floodedWaterMat = createFloodedCourtyardWaterShaderMaterial();
+    materials.push(floodedWaterMat);
+    animatedShaderMats.push(floodedWaterMat);
+    const floodedRoadMesh = new THREE.Mesh(floodedRoadGeo, floodedWaterMat);
+    floodedRoadMesh.name = 'temple-flooded-road';
+    floodedRoadMesh.renderOrder = 2;
+    group.add(floodedRoadMesh);
+
+    // 2) Deep Gorge River Pool recessed cleanly below flooded road margins (y = -0.38m)
+    const floodedPlazaGeo = new THREE.CircleGeometry(96, 48);
+    floodedPlazaGeo.rotateX(-Math.PI / 2);
+    geometries.push(floodedPlazaGeo);
+    const gorgePoolMat = createJungleGorgePoolShaderMaterial();
+    materials.push(gorgePoolMat);
+    animatedShaderMats.push(gorgePoolMat);
+    const floodedPlazaMesh = new THREE.Mesh(floodedPlazaGeo, gorgePoolMat);
+    floodedPlazaMesh.name = 'temple-flooded-courtyard-basin';
+    floodedPlazaMesh.position.set(-72, -0.38, 176);
+    floodedPlazaMesh.scale.set(1.36, 1, 0.72);
+    group.add(floodedPlazaMesh);
+
+    // 3) Flanking Twin Basalt Gorge Waterfall Cliffs, Curved Cascades & Pool Splash Rings
+    const wfMat = createJungleWaterfallShaderMaterial();
+    const splashMat = createWaterfallSplashRingShaderMaterial();
+    materials.push(wfMat, splashMat);
+    animatedShaderMats.push(wfMat, splashMat);
+    const cliffMat = new THREE.MeshStandardMaterial({
+      color: 0x343e37,
+      roughness: 0.92,
+      metalness: 0.04,
+      flatShading: true,
+    });
+    const cliffGeo = new THREE.CylinderGeometry(10.5, 14.2, 22.0, 9);
+    const wfGeo = buildCurvedWaterfallGeometry(8.6, 19.6);
+    const splashGeo = new THREE.PlaneGeometry(15.0, 15.0);
+    splashGeo.rotateX(-Math.PI / 2);
+    geometries.push(cliffGeo, wfGeo, splashGeo);
+    materials.push(cliffMat);
+
+    const gorgeSpecs = [
+      { t: 0.71, side: -1, dist: 24.5 },
+      { t: 0.74, side: 1, dist: 25.5 },
+    ];
+    for (let gIdx = 0; gIdx < gorgeSpecs.length; gIdx++) {
+      const gs = gorgeSpecs[gIdx];
+      const sp = getTrackPointAtT(track, gs.t);
+      const cx = sp.position.x + sp.right.x * gs.side * gs.dist;
+      const cz = sp.position.z + sp.right.z * gs.side * gs.dist;
+      const cliff = new THREE.Mesh(cliffGeo, cliffMat);
+      cliff.name = `temple-gorge-cliff-${gIdx}`;
+      cliff.position.set(cx, 8.8, cz);
+      cliff.scale.set(1.18, 1.0, 0.92);
+      cliff.rotation.y = gIdx * 1.1;
+      cliff.receiveShadow = true;
+      group.add(cliff);
+
+      // Curved cascading chutes tucked tightly into basalt cliff face + pool splash rings
+      const faceYaw = Math.atan2(sp.position.x - cx, sp.position.z - cz);
+      for (const offset of [-3.4, 3.2]) {
+        const rx = cx + Math.cos(faceYaw) * offset + Math.sin(faceYaw) * 8.4;
+        const rz = cz - Math.sin(faceYaw) * offset + Math.cos(faceYaw) * 8.4;
+        const wf = new THREE.Mesh(wfGeo, wfMat);
+        wf.name = `temple-waterfall-${gIdx}-${offset}`;
+        wf.position.set(rx, 8.9, rz);
+        wf.rotation.set(-0.08, faceYaw, 0, 'YXZ');
+        wf.renderOrder = 2;
+        group.add(wf);
+
+        const sx = rx + Math.sin(faceYaw) * 2.2;
+        const sz = rz + Math.cos(faceYaw) * 2.2;
+        const splash = new THREE.Mesh(splashGeo, splashMat);
+        splash.name = `temple-waterfall-splash-${gIdx}-${offset}`;
+        splash.position.set(sx, -0.32, sz);
+        splash.renderOrder = 3;
+        group.add(splash);
+      }
+    }
+
+    const { curbGeo, shoulderGeo, barrierGeo, skirtGeo } =
+      buildLandCurbsAndSkirtGeometry(renderSamples, TEMPLE_CURB_PALETTE);
+    geometries.push(curbGeo, shoulderGeo, barrierGeo, skirtGeo);
+    const curbMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    const shoulderMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0,
+    });
+    const barrierMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+    const skirtMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4239,
+      roughness: 0.9,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    materials.push(curbMat, shoulderMat, barrierMat, skirtMat);
+
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.name = 'track-curbs';
+    curbMesh.receiveShadow = true;
+    const shoulderMesh = new THREE.Mesh(shoulderGeo, shoulderMat);
+    shoulderMesh.name = 'track-shoulder';
+    shoulderMesh.receiveShadow = true;
+    const barrierMesh = new THREE.Mesh(barrierGeo, barrierMat);
+    barrierMesh.name = 'track-barriers';
+    barrierMesh.receiveShadow = true;
+    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    skirtMesh.name = 'track-skirt';
+    skirtMesh.receiveShadow = true;
+    group.add(curbMesh, shoulderMesh, barrierMesh, skirtMesh);
+
+    const mountInstancedJungleProp = (
+      propId: PropId,
+      transforms: readonly THREE.Matrix4[],
+      options: {
+        castShadow: boolean;
+        receiveShadow: boolean;
+        namePrefix: string;
+        instanceColors?: readonly THREE.Color[];
+        colorMaterialPattern?: RegExp;
+      },
+    ) => {
+      if (!propLoader || transforms.length === 0) return;
+      const built = buildInstancedPropGroup(propLoader, propId, transforms, options);
+      if (built) {
+        group.add(built.group);
+        instancedMeshes.push(...built.instances);
+      } else {
+        void propLoader.loadOne(propId).then((loaded) => {
+          if (disposed || !loaded) return;
+          const inst = buildInstancedPropGroup(propLoader, propId, transforms, options);
+          if (!inst) return;
+          group.add(inst.group);
+          instancedMeshes.push(...inst.instances);
+        });
+      }
+    };
+
+    const jDummy = new THREE.Object3D();
+
+    // 1) Monumental Stepped Temple Ziggurat rising dead-center inside the 270° Spiral Climb
+    jDummy.position.set(zigX, -1.2, zigZ);
+    jDummy.rotation.set(0, Math.PI * 0.25, 0);
+    jDummy.scale.setScalar(1.65);
+    jDummy.updateMatrix();
+    mountInstancedJungleProp('temple_ziggurat', [jDummy.matrix.clone()], {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'temple-ziggurat',
+    });
+
+    // 2) Sector 1 Shaded Temple Colonnade: 5 repeating stone arches over launch/finish straight
+    const templeArchTransforms: THREE.Matrix4[] = [];
+    const tArchBasis = new THREE.Matrix4();
+    for (const archT of [0.968, 0.985, 0.024, 0.050, 0.076]) {
+      const s = getTrackPointAtT(track, archT);
+      tArchBasis.makeBasis(
+        toThreeVec(s.right),
+        toThreeVec(s.up),
+        toThreeVec(scaleVec3(s.tangent, -1)),
+      );
+      tArchBasis.setPosition(s.position.x, s.position.y - 0.15, s.position.z);
+      templeArchTransforms.push(tArchBasis.clone());
+    }
+    mountInstancedJungleProp('temple_arch', templeArchTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'temple-colonnade-arches',
+    });
+
+    // 3) Temple Fire Braziers lining the Colonnade + Ziggurat entry + flickering animated flames
+    const brazierTransforms: THREE.Matrix4[] = [];
+    const flameTransforms: THREE.Matrix4[] = [];
+    for (const bt of [0.965, 0.988, 0.018, 0.042, 0.068, 0.095]) {
+      const s = getTrackPointAtT(track, bt);
+      for (const side of [-1, 1] as const) {
+        const dist = s.roadWidth * 0.5 + 1.5;
+        const bx = s.position.x + s.right.x * side * dist;
+        const bz = s.position.z + s.right.z * side * dist;
+        const by = s.position.y - 0.05;
+        jDummy.position.set(bx, by, bz);
+        jDummy.rotation.set(0, bt * 8.0 + side, 0);
+        jDummy.scale.setScalar(1.1);
+        jDummy.updateMatrix();
+        brazierTransforms.push(jDummy.matrix.clone());
+
+        jDummy.position.set(bx, by + 2.55, bz);
+        jDummy.rotation.set(0, side > 0 ? 0.4 : -0.4, 0);
+        jDummy.scale.setScalar(1.0);
+        jDummy.updateMatrix();
+        flameTransforms.push(jDummy.matrix.clone());
+      }
+    }
+    mountInstancedJungleProp('temple_brazier', brazierTransforms, {
+      castShadow: false,
+      receiveShadow: true,
+      namePrefix: 'temple-braziers',
+    });
+    if (flameTransforms.length > 0) {
+      const flameGeo = new THREE.PlaneGeometry(1.15, 1.45, 1, 4);
+      const flameMat = createBrazierFlameShaderMaterial();
+      geometries.push(flameGeo);
+      materials.push(flameMat);
+      animatedShaderMats.push(flameMat);
+      const flameInst = new THREE.InstancedMesh(flameGeo, flameMat, flameTransforms.length * 2);
+      flameInst.name = 'temple-brazier-flames';
+      flameInst.renderOrder = 3;
+      const rot90 = new THREE.Matrix4().makeRotationY(Math.PI * 0.5);
+      const crossMat = new THREE.Matrix4();
+      for (let i = 0; i < flameTransforms.length; i++) {
+        flameInst.setMatrixAt(i * 2, flameTransforms[i]);
+        crossMat.multiplyMatrices(flameTransforms[i], rot90);
+        flameInst.setMatrixAt(i * 2 + 1, crossMat);
+      }
+      flameInst.instanceMatrix.needsUpdate = true;
+      instancedMeshes.push(flameInst);
+      group.add(flameInst);
+    }
+
+    // 4) Elevated Viaduct Support Piers rising from terrain floor underneath high +10..+26m causeway
+    const viaductPierTransforms: THREE.Matrix4[] = [];
+    for (let i = 0; i < 42; i++) {
+      const t = i / 42;
+      const s = getTrackPointAtT(track, t);
+      if (s.position.y < 8.5) continue;
+      for (const side of [-1, 1] as const) {
+        const px = s.position.x + s.right.x * side * 7.8;
+        const pz = s.position.z + s.right.z * side * 7.8;
+        const groundY = sampleJungleTerrainHeight(track, px, pz, zigX, zigZ) - 0.35;
+        const spanH = s.position.y - 1.2 - groundY;
+        if (spanH < 3.5) continue;
+        jDummy.position.set(px, groundY, pz);
+        jDummy.rotation.set(0, i * 0.7 + side, 0);
+        jDummy.scale.set(1.25, spanH / 5.8, 1.25);
+        jDummy.updateMatrix();
+        viaductPierTransforms.push(jDummy.matrix.clone());
+      }
+    }
+    mountInstancedJungleProp('ruin_pillar', viaductPierTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'temple-viaduct-piers',
+    });
+
+    // 5) Dense Rainforest Trees below the +26m Viaduct & around the jungle valley
+    const treeTransforms: THREE.Matrix4[] = [];
+    const treeColors: THREE.Color[] = [];
+    // First seed dense canopy directly below & beside high-altitude Viaduct & Spiral (y >= 20m -> crowns stay <= y - 4.5m)
+    for (let i = 0; i < 36 && treeTransforms.length < 24; i++) {
+      const t = 0.24 + (i / 36) * 0.42;
+      const s = getTrackPointAtT(track, t);
+      if (s.position.y < 18.0) continue;
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = 10.5 + ((i * 19) % 22);
+      const tx = s.position.x + s.right.x * side * dist;
+      const tz = s.position.z + s.right.z * side * dist;
+      const dZig = Math.hypot(tx - zigX, tz - zigZ);
+      if (dZig < 34) continue;
+      const y = sampleJungleTerrainHeight(track, tx, tz, zigX, zigZ) - 0.25;
+      const treeScale = Math.min(1.35, Math.max(0.85, (s.position.y - y - 5.5) / 11.5));
+      jDummy.position.set(tx, y, tz);
+      jDummy.rotation.set(0, (i * 2.13) % (Math.PI * 2), 0);
+      jDummy.scale.setScalar(treeScale);
+      jDummy.updateMatrix();
+      treeTransforms.push(jDummy.matrix.clone());
+      treeColors.push(
+        new THREE.Color().setHSL(0.32 + ((i * 11) % 7) * 0.012, 0.28, 0.85 + (i % 4) * 0.04),
+      );
+    }
+    // Perimeter & valley jungle forest
+    for (let i = 0; i < 56 && treeTransforms.length < 56; i++) {
+      const t = (i + 0.3) / 56;
+      const s = getTrackPointAtT(track, t);
+      const side = i % 2 === 0 ? -1 : 1;
+      const dist = 21 + ((i * 27) % 28);
+      const tx = s.position.x + s.right.x * side * dist;
+      const tz = s.position.z + s.right.z * side * dist;
+      const q = queryClosestTrackPoint(track, { x: tx, y: 0, z: tz });
+      const dZig = Math.hypot(tx - zigX, tz - zigZ);
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 9.5 && dZig >= 34) {
+        const y = sampleJungleTerrainHeight(track, tx, tz, zigX, zigZ) - 0.2;
+        jDummy.position.set(tx, y, tz);
+        jDummy.rotation.set(0, (i * 1.93) % (Math.PI * 2), 0);
+        jDummy.scale.setScalar(1.05 + ((i * 7) % 5) * 0.18);
+        jDummy.updateMatrix();
+        treeTransforms.push(jDummy.matrix.clone());
+        treeColors.push(
+          new THREE.Color().setHSL(0.33 + ((i * 9) % 6) * 0.012, 0.25, 0.86 + (i % 4) * 0.04),
+        );
+      }
+    }
+    mountInstancedJungleProp('jungle_tree', treeTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'temple-jungle-trees',
+      instanceColors: treeColors,
+      colorMaterialPattern: /Canopy/i,
+    });
+
+    // 6) Giant Fern Undergrowth Clusters along valley floor & courtyard borders
+    const fernTransforms: THREE.Matrix4[] = [];
+    const fernColors: THREE.Color[] = [];
+    for (let i = 0; i < 64 && fernTransforms.length < 44; i++) {
+      const t = (i + 0.5) / 64;
+      const s = getTrackPointAtT(track, t);
+      const side = i % 2 === 0 ? -1 : 1;
+      const dist = 15.5 + ((i * 17) % 14);
+      const fx = s.position.x + s.right.x * side * dist;
+      const fz = s.position.z + s.right.z * side * dist;
+      const q = queryClosestTrackPoint(track, { x: fx, y: 0, z: fz });
+      const dZig = Math.hypot(fx - zigX, fz - zigZ);
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 5.5 && dZig >= 32) {
+        const y = sampleJungleTerrainHeight(track, fx, fz, zigX, zigZ) - 0.12;
+        jDummy.position.set(fx, y, fz);
+        jDummy.rotation.set(0, (i * 1.77) % (Math.PI * 2), 0);
+        jDummy.scale.setScalar(0.95 + ((i * 5) % 4) * 0.2);
+        jDummy.updateMatrix();
+        fernTransforms.push(jDummy.matrix.clone());
+        fernColors.push(
+          new THREE.Color().setHSL(0.33 + (i % 5) * 0.015, 0.22, 0.86 + (i % 3) * 0.05),
+        );
+      }
+    }
+    mountInstancedJungleProp('giant_fern_cluster', fernTransforms, {
+      castShadow: false,
+      receiveShadow: true,
+      namePrefix: 'temple-ferns',
+      instanceColors: fernColors,
+    });
+
+    // 7) Stone Totem Landmarks framing Flooded Courtyard 90-degree chicane & Ziggurat approaches
+    const totemTransforms: THREE.Matrix4[] = [];
+    for (const totemT of [0.14, 0.34, 0.48, 0.65, 0.78, 0.88, 0.93]) {
+      const s = getTrackPointAtT(track, totemT);
+      const side = Math.round(totemT * 10) % 2 === 0 ? 1 : -1;
+      const dist = s.roadWidth * 0.5 + 6.4;
+      const kx = s.position.x + s.right.x * side * dist;
+      const kz = s.position.z + s.right.z * side * dist;
+      const q = queryClosestTrackPoint(track, { x: kx, y: 0, z: kz });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 5.8) {
+        const groundY = sampleJungleTerrainHeight(track, kx, kz, zigX, zigZ) - 0.15;
+        const totemBaseY = s.position.y > 10 ? s.position.y - 0.35 : groundY;
+        jDummy.position.set(kx, totemBaseY, kz);
+        jDummy.rotation.set(0, Math.atan2(s.position.x - kx, s.position.z - kz), 0);
+        jDummy.scale.setScalar(1.28);
+        jDummy.updateMatrix();
+        totemTransforms.push(jDummy.matrix.clone());
+      }
+    }
+    mountInstancedJungleProp('stone_totem', totemTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'temple-stone-totems',
     });
   } else if (!isOrbital) {
     // --- SUNSET CIRCUIT ---

@@ -1,5 +1,8 @@
 import type { RacerProfile } from '../config/raceConfig.ts';
-import { SKILL_BY_RACER_ID } from '../config/skills.ts';
+import {
+  RACE_START_SKILL_LOCK_SECONDS,
+  SKILL_BY_RACER_ID,
+} from '../config/skills.ts';
 import {
   forwardFromYaw,
   rightFromYaw,
@@ -51,7 +54,9 @@ function shouldBotCastSkill(
   skillWorld: Readonly<SkillWorldState> | null,
   track: TrackData,
   cornerAngle: number,
+  raceElapsed: number,
 ): boolean {
+  if (raceElapsed < RACE_START_SKILL_LOCK_SECONDS) return false;
   if (kart.skillCooldown > 0 || kart.spinoutTimer > 0) return false;
   const def = SKILL_BY_RACER_ID[profile.id];
   if (!def) return false;
@@ -148,6 +153,7 @@ export function computeBotInput(
   track: TrackData,
   dt: number,
   skillWorld: Readonly<SkillWorldState> | null = null,
+  raceElapsed = RACE_START_SKILL_LOCK_SECONDS,
 ): KartInputFrame {
   const currentS = kart.trackQuery.s;
   const totalLen = track.totalLength;
@@ -302,6 +308,7 @@ export function computeBotInput(
     skillWorld,
     track,
     cornerAngle,
+    raceElapsed,
   );
 
   return {

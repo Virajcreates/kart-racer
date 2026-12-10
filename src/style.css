@@ -604,7 +604,7 @@ kbd {
 .gp-track-grid,
 .room-track-buttons {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -1768,17 +1768,47 @@ kbd {
   box-shadow: var(--hard-shadow);
   transform: skewX(-10deg);
   padding: 8px 16px 8px 12px;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  will-change: transform, opacity;
+  contain: layout style;
 }
 
 #skill-widget.is-ready {
   border-color: var(--skill-accent, var(--cyan));
-  animation: skill-ready-glow 1.3s ease-in-out infinite alternate;
+  box-shadow: 4px 4px 0 #050811, 0 0 14px rgba(0, 245, 255, 0.34);
 }
 
 #skill-widget.is-active {
   border-color: var(--gold);
   box-shadow: 4px 4px 0 #050811, 0 0 18px rgba(251, 191, 36, 0.4);
+}
+
+#skill-widget.is-locked {
+  border-color: rgba(148, 163, 184, 0.45);
+  opacity: 0.86;
+}
+
+#skill-widget.is-locked .skill-icon-center {
+  opacity: 0.38;
+}
+
+#skill-widget.is-unlock-pop {
+  animation: skill-unlock-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.reduced-motion #skill-widget.is-unlock-pop {
+  animation: none;
+}
+
+@keyframes skill-unlock-pop {
+  0% {
+    transform: skewX(-10deg) scale(1);
+  }
+  45% {
+    transform: skewX(-10deg) scale(1.08);
+  }
+  100% {
+    transform: skewX(-10deg) scale(1);
+  }
 }
 
 .reduced-motion #skill-widget.is-ready {
@@ -1874,6 +1904,15 @@ kbd {
 
 #skill-widget.is-active .skill-sub {
   color: var(--gold);
+}
+
+#skill-widget.is-locked .skill-sub {
+  color: #fbbf24;
+}
+
+#skill-widget.is-locked .skill-timer-badge {
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
 }
 
 /* Bottom-Right Semicircular Speedometer + Boost Bar + Drift Pips */
@@ -2282,6 +2321,20 @@ kbd {
   color: var(--gold);
   font-size: 13px;
   letter-spacing: 0.08em;
+  animation: results-racing-pulse 1.1s ease-in-out infinite alternate;
+}
+
+.reduced-motion .result-row.is-racing .result-time {
+  animation: none;
+}
+
+@keyframes results-racing-pulse {
+  from {
+    opacity: 0.58;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .result-row.is-dnf .result-time {

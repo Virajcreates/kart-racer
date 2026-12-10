@@ -10,7 +10,10 @@ import {
   type LineupTuple,
   type RacerProfile,
 } from '../config/raceConfig.ts';
-import { SKILLS_BY_ID } from '../config/skills.ts';
+import {
+  RACE_START_SKILL_LOCK_SECONDS,
+  SKILLS_BY_ID,
+} from '../config/skills.ts';
 import { DEFAULT_VEHICLE_TUNING } from '../config/vehicleTuning.ts';
 import {
   computeBotInput,
@@ -44,6 +47,7 @@ import {
 } from './TrackMath.ts';
 
 export const ONLINE_FINISH_COUNTDOWN_SECONDS = 15.0;
+export const SOLO_FINISH_COUNTDOWN_SECONDS = 25.0;
 
 export type RacePhase = 'countdown' | 'racing' | 'finished';
 
@@ -421,21 +425,6 @@ export function updateRankings(state: RaceState): void {
   }
 }
 
-export function finalizeRemainingBotsForSolo(state: RaceState): void {
-  const trackLen = Math.max(100, state.track.totalLength);
-  for (const r of state.racers) {
-    if (r.finished) continue;
-    const remainingLaps = Math.max(0.01, TOTAL_LAPS - r.raceProgress);
-    const estSpeed = Math.max(24, r.profile.paceFactor * 36.5);
-    const estExtraSeconds = (remainingLaps * trackLen) / estSpeed;
-    r.finishTime = state.raceElapsed + Math.max(0.15, estExtraSeconds);
-    r.finished = true;
-    r.dnf = false;
-    state.finishedCount += 1;
-  }
-  updateRankings(state);
-}
-
 export function finalizeOnlineDnfRacers(state: RaceState): void {
   for (const r of state.racers) {
     if (r.finished) continue;
@@ -487,7 +476,7 @@ export function stepRace(
     state.goBannerTimer = Math.max(0, state.goBannerTimer - dt);
   }
 
-  if (!isGuestClient) {
+  if (state.phase === 'racing') {
     state.raceElapsed += dt;
   }
 
@@ -552,7 +541,11 @@ export function stepRace(
         r.kart.energyPadLockout = Math.max(0, r.kart.energyPadLockout - dt);
       }
       // Check energy pad cooldown reduction on Host for remote guest too
-      if (r.kart.energyPadLockout <= 0 && r.kart.skillCooldown > 0) {
+      if (
+        state.raceElapsed >= RACE_START_SKILL_LOCK_SECONDS &&
+        r.kart.energyPadLockout <= 0 &&
+        r.kart.skillCooldown > 0
+      ) {
         for (const ep of state.track.energyPads) {
           const dx = r.kart.pose.position.x - ep.center.x;
           const dz = r.kart.pose.position.z - ep.center.z;
@@ -600,6 +593,7 @@ export function stepRace(
         state.track,
         dt,
         state.skillWorld,
+        state.raceElapsed,
       );
     } else {
       input = playerInput;
@@ -608,7 +602,10 @@ export function stepRace(
     const skillJustPressed = input.skill && !r.kart.wasSkillPressed;
     r.kart.wasSkillPressed = input.skill;
     if (skillJustPressed) {
-      tryActivateSkill(state.skillWorld, r, state.racers, state.track);
+      tryActivateSkill(state.skillWorld, r, state.racers, state.track, {
+        phase: state.phase,
+        raceElapsed: state.raceElapsed,
+      });
     }
 
     stepKart(
@@ -643,11 +640,26 @@ export function stepRace(
         finalizeOnlineDnfRacers(state);
       }
     }
-  } else {
+  } else if (state.phase === 'racing') {
     const player = getPlayerEntry(state);
-    if (player.finished && state.phase === 'racing') {
-      finalizeRemainingBotsForSolo(state);
+    if (player.finished) {
+      if (state.finishCountdown === null) {
+        state.finishCountdown = SOLO_FINISH_COUNTDOWN_SECONDS;
+      } else {
+        state.finishCountdown = Math.max(0, state.finishCountdown - dt);
+      }
+    }
+
+    const allRacersFinished = state.racers.every((r) => r.finished);
+    if (allRacersFinished) {
       state.phase = 'finished';
+      state.finishCountdown = 0;
+    } else if (
+      player.finished &&
+      state.finishCountdown !== null &&
+      state.finishCountdown <= 0
+    ) {
+      finalizeOnlineDnfRacers(state);
     }
   }
 }

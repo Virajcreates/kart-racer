@@ -453,6 +453,7 @@ export function stepChaosShowcase(
         r,
         raceState.racers,
         track,
+        { ignoreStartLock: true },
       );
       if (fired) {
         // Shortened ~3.0s skill cooldowns for non-stop attract-mode chaos
