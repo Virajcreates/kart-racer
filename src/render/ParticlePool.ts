@@ -21,7 +21,12 @@ interface ParticleSlot {
 export class ParticlePool {
   public readonly mesh: THREE.InstancedMesh;
   private readonly geometry = new THREE.IcosahedronGeometry(0.18, 0);
-  private readonly material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  private readonly material = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
   private readonly slots: ParticleSlot[] = [];
   private readonly dummy = new THREE.Object3D();
   private cursor = 0;

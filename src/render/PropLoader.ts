@@ -22,7 +22,13 @@ export type PropId =
   | 'giant_fern_cluster'
   | 'start_gantry_jungle'
   | 'temple_brazier'
-  | 'temple_ziggurat';
+  | 'temple_ziggurat'
+  | 'torii_neon_gate'
+  | 'start_gantry_tokyo'
+  | 'cyber_tower_a'
+  | 'cyber_tower_b'
+  | 'highway_lamp'
+  | 'holo_billboard';
 
 export const PROP_IDS: readonly PropId[] = [
   'pine_tree',
@@ -46,6 +52,12 @@ export const PROP_IDS: readonly PropId[] = [
   'start_gantry_jungle',
   'temple_brazier',
   'temple_ziggurat',
+  'torii_neon_gate',
+  'start_gantry_tokyo',
+  'cyber_tower_a',
+  'cyber_tower_b',
+  'highway_lamp',
+  'holo_billboard',
 ];
 
 export interface MeshPart {

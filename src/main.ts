@@ -1573,6 +1573,25 @@ function emitKartParticles(): void {
           -2.5,
         );
       }
+    } else if (track.id === 'neo_tokyo_drift' && Math.abs(k.speed) > 24 && Math.random() < 0.65) {
+      for (const side of [-1, 1] as const) {
+        const mx = pos.x + right.x * side * 0.72 - fwd.x * 0.9;
+        const my = pos.y + 0.11;
+        const mz = pos.z + right.z * side * 0.72 - fwd.z * 0.9;
+        particlePool.spawn(
+          mx + (Math.random() - 0.5) * 0.14,
+          my,
+          mz + (Math.random() - 0.5) * 0.14,
+          -fwd.x * 5.8 + right.x * side * (0.9 + Math.random() * 0.8),
+          0.65 + Math.random() * 0.75,
+          -fwd.z * 5.8 + right.z * side * (0.9 + Math.random() * 0.8),
+          side < 0 ? 0x7dd3fc : 0x94a3b8,
+          0.26,
+          0.05,
+          0.18,
+          -3.6,
+        );
+      }
     }
   }
 }
@@ -1652,7 +1671,7 @@ sceneManager.start((dt, elapsed) => {
     );
     menuCamera.updateChaos(camTarget, dt);
     particlePool.update(dt);
-    builtTrack.update(elapsed);
+    builtTrack.update(elapsed, sceneManager.camera.position);
     skillViews.sync(raceState.skillWorld, elapsed);
     raceHud.updateToast(dt);
     debugHud.update({
@@ -1690,7 +1709,7 @@ sceneManager.start((dt, elapsed) => {
     );
     menuCamera.updateShowcase(targetRacer.kart.pose, dt);
     particlePool.update(dt);
-    builtTrack.update(elapsed);
+    builtTrack.update(elapsed, sceneManager.camera.position);
     skillViews.sync(raceState.skillWorld, elapsed);
     raceHud.updateToast(dt);
     debugHud.update({
@@ -1993,7 +2012,7 @@ sceneManager.start((dt, elapsed) => {
 
   if (!isSoloPaused) {
     particlePool.update(dt);
-    builtTrack.update(elapsed);
+    builtTrack.update(elapsed, sceneManager.camera.position);
   }
 
   const alpha = isSoloPaused ? 0 : simAccumulator / SIM_FIXED_DT;

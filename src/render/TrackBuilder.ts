@@ -16,7 +16,7 @@ import type { PropId, PropLoader } from './PropLoader.ts';
 
 export interface BuiltTrack {
   readonly group: THREE.Group;
-  update(timeSeconds: number): void;
+  update(timeSeconds: number, cameraPos?: Vec3): void;
   dispose(): void;
 }
 
@@ -442,38 +442,463 @@ function createJungleRoadTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createTokyoCityGroundTextures(): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const diffCanvas = document.createElement('canvas');
+  diffCanvas.width = 512;
+  diffCanvas.height = 512;
+  const dCtx = diffCanvas.getContext('2d')!;
+
+  const emitCanvas = document.createElement('canvas');
+  emitCanvas.width = 512;
+  emitCanvas.height = 512;
+  const eCtx = emitCanvas.getContext('2d')!;
+
+  // Deep midnight-indigo downtown floor & darker city block parcels
+  dCtx.fillStyle = '#070a18';
+  dCtx.fillRect(0, 0, 512, 512);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, 512, 512);
+
+  const blockPads = [
+    [16, 16, 100, 100],
+    [140, 16, 102, 100],
+    [270, 16, 102, 100],
+    [396, 16, 100, 100],
+    [16, 140, 100, 102],
+    [140, 140, 102, 102],
+    [270, 140, 102, 102],
+    [396, 140, 100, 102],
+    [16, 270, 100, 102],
+    [140, 270, 102, 102],
+    [270, 270, 102, 102],
+    [396, 270, 100, 102],
+    [16, 396, 100, 100],
+    [140, 396, 102, 100],
+    [270, 396, 102, 100],
+    [396, 396, 100, 100],
+  ];
+  for (let i = 0; i < blockPads.length; i++) {
+    const [bx, by, bw, bh] = blockPads[i];
+    dCtx.fillStyle = i % 2 === 0 ? '#040610' : '#050814';
+    dCtx.fillRect(bx, by, bw, bh);
+    dCtx.fillStyle = '#0a0f22';
+    dCtx.fillRect(bx + 12, by + 12, bw - 24, bh - 24);
+  }
+
+  // Avenue grids + glowing streetlamps & traffic specks
+  for (const pos of [0, 128, 256, 384]) {
+    const isMain = pos === 0 || pos === 256;
+    const roadW = isMain ? 20 : 12;
+    dCtx.fillStyle = isMain ? '#0f162b' : '#0b1122';
+    dCtx.fillRect(pos, 0, roadW, 512);
+    dCtx.fillRect(0, pos, 512, roadW);
+
+    eCtx.fillStyle = isMain ? 'rgba(34, 211, 238, 0.24)' : 'rgba(99, 102, 241, 0.16)';
+    eCtx.fillRect(pos + roadW * 0.5 - 1, 0, 2, 512);
+    eCtx.fillRect(0, pos + roadW * 0.5 - 1, 512, 2);
+
+    for (let s = 18; s < 512; s += 32) {
+      eCtx.fillStyle = (s + pos) % 64 === 18 ? 'rgba(251, 191, 36, 0.6)' : 'rgba(125, 211, 252, 0.55)';
+      eCtx.fillRect(pos + 2, s, 2, 2);
+      eCtx.fillRect(pos + roadW - 4, s + 14, 2, 2);
+      eCtx.fillStyle = (s + pos) % 96 === 18 ? 'rgba(236, 72, 153, 0.55)' : 'rgba(248, 250, 252, 0.42)';
+      eCtx.fillRect(s, pos + 2, 2, 2);
+    }
+  }
+
+  const map = new THREE.CanvasTexture(diffCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(34, 34);
+  map.anisotropy = 4;
+
+  const emissiveMap = new THREE.CanvasTexture(emitCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.repeat.set(34, 34);
+  emissiveMap.anisotropy = 4;
+
+  return { map, emissiveMap };
+}
+
+function createTokyoWindowFacadeTextures(): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const diffCanvas = document.createElement('canvas');
+  diffCanvas.width = 512;
+  diffCanvas.height = 512;
+  const dCtx = diffCanvas.getContext('2d')!;
+
+  const emitCanvas = document.createElement('canvas');
+  emitCanvas.width = 512;
+  emitCanvas.height = 512;
+  const eCtx = emitCanvas.getContext('2d')!;
+
+  // Dark slate-navy curtain-wall steel/glass cladding
+  dCtx.fillStyle = '#0c1224';
+  dCtx.fillRect(0, 0, 512, 512);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, 512, 512);
+
+  const cols = 16;
+  const rows = 24;
+  const cellW = 512 / cols;
+  const cellH = 512 / rows;
+
+  const warmPal = ['#fbbf24', '#f59e0b', '#fde68a', '#fdba74'];
+  const coolPal = ['#7dd3fc', '#bae6fd', '#38bdf8', '#e0f2fe'];
+
+  for (let r = 0; r < rows; r++) {
+    // Structural floor spandrel band
+    dCtx.fillStyle = '#080c18';
+    dCtx.fillRect(0, r * cellH, 512, 5);
+
+    const floorSeed = ((r * 73 + 17) * 2654435761) >>> 0;
+    const isSignStrip = r === 7 || r === 18;
+
+    for (let c = 0; c < cols; c++) {
+      const h = (((r * 131 + c * 97 + 31) * 1597334677) >>> 0) % 100;
+      const wx = c * cellW + 4;
+      const wy = r * cellH + 6;
+      const ww = cellW - 8;
+      const wh = cellH - 8;
+
+      if (isSignStrip && (c % 5 === 1 || c % 5 === 2)) {
+        const neonCol = r === 7 ? '#2dd4bf' : '#f472b6';
+        dCtx.fillStyle = neonCol;
+        dCtx.fillRect(wx, wy + 2, ww, wh - 4);
+        eCtx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+        eCtx.fillRect(wx, wy + 2, ww, wh - 4);
+        eCtx.fillStyle = neonCol;
+        eCtx.fillRect(wx, wy + 2, ww, wh - 4);
+        continue;
+      }
+
+      if (h < 54) {
+        // Dark unlit smoked glass pane
+        dCtx.fillStyle = h % 2 === 0 ? '#0f172d' : '#131d36';
+        dCtx.fillRect(wx, wy, ww, wh);
+      } else {
+        const isWarm = (floorSeed + h) % 10 < 5;
+        const pal = isWarm ? warmPal : coolPal;
+        const paneCol = pal[h % pal.length];
+        const alpha = 0.45 + (h % 5) * 0.11;
+        dCtx.fillStyle = paneCol;
+        dCtx.globalAlpha = alpha;
+        dCtx.fillRect(wx, wy, ww, wh);
+        dCtx.globalAlpha = 1.0;
+
+        eCtx.fillStyle = paneCol;
+        eCtx.globalAlpha = alpha * 0.92;
+        eCtx.fillRect(wx, wy, ww, wh);
+        eCtx.globalAlpha = 1.0;
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(diffCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+
+  const emissiveMap = new THREE.CanvasTexture(emitCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.anisotropy = 4;
+
+  return { map, emissiveMap };
+}
+
+function createTokyoBillboardTextures(): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark cyber display ground
+  const bgGrad = ctx.createLinearGradient(0, 0, 512, 256);
+  bgGrad.addColorStop(0, '#070b1a');
+  bgGrad.addColorStop(0.5, '#130c28');
+  bgGrad.addColorStop(1, '#071422');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Subtle horizontal tech grid
+  ctx.fillStyle = 'rgba(34, 211, 238, 0.12)';
+  for (let y = 16; y < 256; y += 16) {
+    ctx.fillRect(0, y, 512, 1);
+  }
+
+  // Asymmetric cyber frame brackets & corner ticks
+  ctx.fillStyle = '#22d3ee';
+  ctx.fillRect(16, 16, 128, 6);
+  ctx.fillRect(16, 16, 6, 72);
+  ctx.fillRect(368, 234, 128, 6);
+  ctx.fillRect(490, 168, 6, 72);
+
+  ctx.fillStyle = '#ec4899';
+  ctx.fillRect(340, 16, 156, 6);
+  ctx.fillRect(16, 234, 156, 6);
+
+  // Diagonal speed chevron stripes on right
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#ec4899' : '#22d3ee';
+    ctx.beginPath();
+    const ox = 365 + i * 26;
+    ctx.moveTo(ox, 56);
+    ctx.lineTo(ox + 16, 56);
+    ctx.lineTo(ox - 6, 180);
+    ctx.lineTo(ox - 22, 180);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Bold Tokyo Drift cyber typography & amber badge
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(36, 46, 122, 24);
+  ctx.fillStyle = '#070b1a';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText('WANGAN // 05', 45, 63);
+
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = 'italic 900 44px sans-serif';
+  ctx.fillText('NEO-TOKYO', 34, 126);
+
+  ctx.fillStyle = '#ec4899';
+  ctx.font = 'bold 24px monospace';
+  ctx.fillText('NIGHT DRIFT GP', 36, 164);
+
+  // Equalizer / speed bar blocks at bottom left
+  const barColors = ['#22d3ee', '#22d3ee', '#38bdf8', '#f59e0b', '#ec4899', '#ec4899'];
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = barColors[i % barColors.length];
+    ctx.fillRect(36 + i * 24, 188, 16, 10 + (i % 3) * 6);
+  }
+
+  // Scanline overlay across full LED panel
+  ctx.fillStyle = 'rgba(4, 7, 16, 0.34)';
+  for (let y = 0; y < 256; y += 4) {
+    ctx.fillRect(0, y, 512, 2);
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.anisotropy = 4;
+
+  const emissiveMap = new THREE.CanvasTexture(canvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.ClampToEdgeWrapping;
+  emissiveMap.wrapT = THREE.ClampToEdgeWrapping;
+  emissiveMap.anisotropy = 4;
+
+  return { map, emissiveMap };
+}
+
+function createTokyoSkylineBackdropTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 1024, 256);
+
+  // Farther mist silhouettes first, closer darker silhouettes in front
+  for (let layer = 0; layer < 2; layer++) {
+    let x = 0;
+    let idx = layer * 37;
+    while (x < 1024) {
+      const w = 18 + ((idx * 23) % 34);
+      const h = layer === 0 ? 75 + ((idx * 41) % 130) : 52 + ((idx * 37) % 108);
+      const topY = 256 - h;
+
+      ctx.fillStyle = layer === 0 ? '#111432' : '#090c20';
+      ctx.fillRect(x, topY, w + 1, h);
+
+      // Stepped crown / spire on taller towers
+      if (idx % 3 === 0) {
+        ctx.fillRect(x + w * 0.2, topY - 12, w * 0.6, 12);
+      }
+      if (idx % 5 === 0) {
+        ctx.fillRect(x + w * 0.48, topY - 26, 2, 16);
+        ctx.fillStyle = '#ff3355';
+        ctx.fillRect(x + w * 0.48, topY - 28, 2, 2);
+      }
+
+      // Tiny distant window lights scattered inside building silhouette
+      const cols = Math.max(2, Math.floor((w - 6) / 5));
+      for (let wy = topY + 8; wy < 228; wy += 6) {
+        for (let c = 0; c < cols; c++) {
+          const hash = ((idx * 53 + wy * 19 + c * 11) * 1103515245) >>> 0;
+          if (hash % 7 === 0) {
+            ctx.fillStyle =
+              hash % 3 === 0 ? 'rgba(251, 191, 36, 0.65)' : 'rgba(125, 211, 252, 0.58)';
+            ctx.fillRect(x + 3 + c * 5, wy, 2, 3);
+          }
+        }
+      }
+
+      x += w - 2;
+      idx++;
+    }
+  }
+
+  // Smooth horizon mist fade across bottom edge (seamless blend with fog #171636)
+  const fogGrad = ctx.createLinearGradient(0, 175, 0, 256);
+  fogGrad.addColorStop(0, 'rgba(23, 22, 54, 0.0)');
+  fogGrad.addColorStop(1, 'rgba(23, 22, 54, 0.96)');
+  ctx.fillStyle = fogGrad;
+  ctx.fillRect(0, 175, 1024, 81);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(5, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createTokyoRoadTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark rain-slicked Tokyo expressway asphalt
+  ctx.fillStyle = '#121622';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle wet aggregate sheen & tire lane darkening
+  ctx.fillStyle = '#0c101b';
+  ctx.fillRect(108, 0, 74, 512);
+  ctx.fillRect(330, 0, 74, 512);
+
+  for (let i = 0; i < 2400; i++) {
+    const x = (i * 151) % 512;
+    const y = (i * 293) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(148, 163, 184, 0.05)' : 'rgba(5, 8, 18, 0.28)';
+    ctx.fillRect(x, y, 2, 10);
+  }
+
+  // Glowing cyan left & magenta right expressway edge stripes
+  ctx.fillStyle = '#22d3ee';
+  ctx.fillRect(10, 0, 10, 512);
+  ctx.fillStyle = '#ec4899';
+  ctx.fillRect(492, 0, 10, 512);
+
+  // JDM crisp white outer shoulder lines
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+  ctx.fillRect(28, 0, 4, 512);
+  ctx.fillRect(480, 0, 4, 512);
+
+  // Amber & white expressway lane dashes down center
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillRect(247, 28, 6, 196);
+  ctx.fillRect(259, 28, 6, 196);
+  ctx.fillRect(247, 284, 6, 196);
+  ctx.fillRect(259, 284, 6, 196);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createTokyoWetRoughnessTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Damp asphalt baseline roughness (~0.42 => ~107 / 255)
+  ctx.fillStyle = 'rgb(108, 108, 108)';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Longitudinal tire-groove wet streaks (~0.16 => 40 / 255)
+  ctx.fillStyle = 'rgba(34, 34, 34, 0.65)';
+  ctx.fillRect(112, 0, 68, 512);
+  ctx.fillRect(332, 0, 68, 512);
+
+  // Glossy standing rain puddles (~0.08–0.14 => 20..36 / 255)
+  for (let i = 0; i < 48; i++) {
+    const px = 42 + ((i * 173) % 428);
+    const py = (i * 197) % 512;
+    const rx = 20 + ((i * 29) % 34);
+    const ry = 28 + ((i * 41) % 48);
+    const v = 20 + (i % 4) * 4;
+    const grad = ctx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
+    grad.addColorStop(0, `rgba(${v}, ${v}, ${v}, 0.94)`);
+    grad.addColorStop(0.6, `rgba(${v + 12}, ${v + 12}, ${v + 12}, 0.72)`);
+    grad.addColorStop(1, 'rgba(108, 108, 108, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx, ry, 0.2 * (i % 3 - 1), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
   const isOrbital = theme === 'orbital_tube';
   const isCanyon = theme === 'canyon_mirage';
   const isTemple = theme === 'temple_canopy';
+  const isTokyo = theme === 'neo_tokyo_drift';
   const baseBg = isOrbital
     ? new THREE.Color(0.03, 0.1, 0.2)
     : isCanyon
       ? new THREE.Color(0x281406)
       : isTemple
         ? new THREE.Color(0x062419)
-        : new THREE.Color(0x111c16);
+        : isTokyo
+          ? new THREE.Color(0x1b0724)
+          : new THREE.Color(0x111c16);
   const chevStart = isOrbital
     ? new THREE.Color(1.0, 0.84, 0.15)
     : isCanyon
       ? new THREE.Color(0xf59e0b)
       : isTemple
         ? new THREE.Color(0x10b981)
-        : new THREE.Color(0x22c55e);
+        : isTokyo
+          ? new THREE.Color(0xec4899)
+          : new THREE.Color(0x22c55e);
   const chevCore = isOrbital
     ? new THREE.Color(0.0, 0.95, 1.0)
     : isCanyon
       ? new THREE.Color(0xfef08a)
       : isTemple
         ? new THREE.Color(0xfde047)
-        : new THREE.Color(0x86efac);
+        : isTokyo
+          ? new THREE.Color(0x22d3ee)
+          : new THREE.Color(0x86efac);
   const borderCol = isOrbital
     ? new THREE.Color(0.0, 0.95, 1.0)
     : isCanyon
       ? new THREE.Color(0xfbbf24)
       : isTemple
         ? new THREE.Color(0x34d399)
-        : new THREE.Color(0x22c55e);
+        : isTokyo
+          ? new THREE.Color(0x22d3ee)
+          : new THREE.Color(0x22c55e);
 
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -482,9 +907,9 @@ function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
       uChevStart: { value: chevStart },
       uChevCore: { value: chevCore },
       uBorderCol: { value: borderCol },
-      uChevGain: { value: isOrbital ? 1.22 : isCanyon || isTemple ? 1.18 : 0.96 },
-      uBorderGain: { value: isOrbital ? 1.1 : isCanyon || isTemple ? 0.95 : 0.55 },
-      uBorderMix: { value: isOrbital ? 0.9 : isCanyon || isTemple ? 0.85 : 0.65 },
+      uChevGain: { value: isOrbital || isTokyo ? 1.24 : isCanyon || isTemple ? 1.18 : 0.96 },
+      uBorderGain: { value: isOrbital || isTokyo ? 1.08 : isCanyon || isTemple ? 0.95 : 0.55 },
+      uBorderMix: { value: isOrbital || isTokyo ? 0.9 : isCanyon || isTemple ? 0.85 : 0.65 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -530,6 +955,7 @@ function createBoostPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
 function createEnergyPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
   const isCanyon = theme === 'canyon_mirage';
   const isTemple = theme === 'temple_canopy';
+  const isTokyo = theme === 'neo_tokyo_drift';
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -538,28 +964,36 @@ function createEnergyPadShaderMaterial(theme: TrackId): THREE.ShaderMaterial {
           ? new THREE.Color(0x061b26)
           : isTemple
             ? new THREE.Color(0x160929)
-            : new THREE.Color(0.09, 0.03, 0.2),
+            : isTokyo
+              ? new THREE.Color(0x1c1104)
+              : new THREE.Color(0.09, 0.03, 0.2),
       },
       uRingCol: {
         value: isCanyon
           ? new THREE.Color(0x06b6d4)
           : isTemple
             ? new THREE.Color(0xa855f7)
-            : new THREE.Color(0.68, 0.34, 0.98),
+            : isTokyo
+              ? new THREE.Color(0xf59e0b)
+              : new THREE.Color(0.68, 0.34, 0.98),
       },
       uCoreCol: {
         value: isCanyon
           ? new THREE.Color(0xc084fc)
           : isTemple
             ? new THREE.Color(0x22d3ee)
-            : new THREE.Color(0.88, 0.52, 1.0),
+            : isTokyo
+              ? new THREE.Color(0xfef08a)
+              : new THREE.Color(0.88, 0.52, 1.0),
       },
       uAccentCol: {
         value: isCanyon
           ? new THREE.Color(0xa855f7)
           : isTemple
             ? new THREE.Color(0x38bdf8)
-            : new THREE.Color(0.2, 0.9, 0.65),
+            : isTokyo
+              ? new THREE.Color(0x22d3ee)
+              : new THREE.Color(0.2, 0.9, 0.65),
       },
     },
     vertexShader: `
@@ -1337,6 +1771,155 @@ const TEMPLE_CURB_PALETTE: CurbTerrainPalette = {
   maxSkirtDrop: 2.35,
 };
 
+const TOKYO_CURB_PALETTE: CurbTerrainPalette = {
+  curbA: [0.06, 0.74, 0.9],
+  curbB: [0.92, 0.28, 0.6],
+  shoulder: [0.07, 0.09, 0.15],
+  barrierA: [0.1, 0.14, 0.22],
+  barrierB: [0.15, 0.19, 0.29],
+  shoulderExtra: 0.65,
+  skirtBottomY: -1.8,
+  maxSkirtDrop: 1.85,
+};
+
+function buildTokyoNeonTrimRailsGeometry(samples: readonly TrackSample[]): THREE.BufferGeometry {
+  const n = samples.length;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const railHalfH = 0.085;
+  const railHalfW = 0.07;
+
+  const pushStrip = (
+    a0: Vec3,
+    b0: Vec3,
+    a1: Vec3,
+    b1: Vec3,
+    r: number,
+    g: number,
+    b: number,
+  ) => {
+    positions.push(a0.x, a0.y, a0.z, b0.x, b0.y, b0.z, a1.x, a1.y, a1.z);
+    positions.push(b0.x, b0.y, b0.z, b1.x, b1.y, b1.z, a1.x, a1.y, a1.z);
+    for (let k = 0; k < 6; k++) colors.push(r, g, b);
+  };
+
+  for (let i = 0; i < n; i++) {
+    const s0 = samples[i];
+    const s1 = samples[(i + 1) % n];
+
+    const lOff0 = s0.roadWidth * 0.5 + CURB_WIDTH + TOKYO_CURB_PALETTE.shoulderExtra - railHalfW;
+    const lOff1 = s1.roadWidth * 0.5 + CURB_WIDTH + TOKYO_CURB_PALETTE.shoulderExtra - railHalfW;
+    const rOff0 = lOff0;
+    const rOff1 = lOff1;
+
+    // Left outer rail: electric cyan
+    const lTop0 = addVec3(subOffset(s0.position, s0.right, lOff0), scaleVec3(s0.up, BARRIER_HEIGHT + 0.04));
+    const lBot0 = addVec3(subOffset(s0.position, s0.right, lOff0), scaleVec3(s0.up, BARRIER_HEIGHT - railHalfH * 2));
+    const lTop1 = addVec3(subOffset(s1.position, s1.right, lOff1), scaleVec3(s1.up, BARRIER_HEIGHT + 0.04));
+    const lBot1 = addVec3(subOffset(s1.position, s1.right, lOff1), scaleVec3(s1.up, BARRIER_HEIGHT - railHalfH * 2));
+    pushStrip(lTop0, lBot0, lTop1, lBot1, 0.14, 0.88, 0.98);
+
+    // Right inner rail: hot magenta
+    const rTop0 = addVec3(addVec3(s0.position, scaleVec3(s0.right, rOff0)), scaleVec3(s0.up, BARRIER_HEIGHT + 0.04));
+    const rBot0 = addVec3(addVec3(s0.position, scaleVec3(s0.right, rOff0)), scaleVec3(s0.up, BARRIER_HEIGHT - railHalfH * 2));
+    const rTop1 = addVec3(addVec3(s1.position, scaleVec3(s1.right, rOff1)), scaleVec3(s1.up, BARRIER_HEIGHT + 0.04));
+    const rBot1 = addVec3(addVec3(s1.position, scaleVec3(s1.right, rOff1)), scaleVec3(s1.up, BARRIER_HEIGHT - railHalfH * 2));
+    pushStrip(rBot0, rTop0, rBot1, rTop1, 0.96, 0.3, 0.64);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createTokyoRainInstancedMesh(): {
+  mesh: THREE.InstancedMesh;
+  geometry: THREE.BufferGeometry;
+  material: THREE.ShaderMaterial;
+} {
+  const dropCount = 420;
+  const geo = new THREE.PlaneGeometry(0.036, 1.38);
+  const seeds = new Float32Array(dropCount * 4);
+  for (let i = 0; i < dropCount; i++) {
+    seeds[i * 4 + 0] = ((i * 0.61803398875) % 1);
+    seeds[i * 4 + 1] = ((i * 0.38196601125 + 0.17) % 1);
+    seeds[i * 4 + 2] = ((i * 0.75487766625 + 0.31) % 1);
+    seeds[i * 4 + 3] = (i % 7) / 6;
+  }
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uCamPos: { value: new THREE.Vector3(0, 8, 20) },
+    },
+    vertexShader: `
+      attribute vec4 aSeed;
+      uniform float uTime;
+      uniform vec3 uCamPos;
+      varying vec2 vUv;
+      varying float vFade;
+
+      void main() {
+        vUv = uv;
+        vec3 boxSize = vec3(62.0, 26.0, 62.0);
+        vec3 halfBox = boxSize * 0.5;
+        float fallSpeed = 24.0 + aSeed.w * 11.0;
+
+        vec3 raw = vec3(
+          aSeed.x * boxSize.x + uTime * 3.1,
+          aSeed.y * boxSize.y - uTime * fallSpeed,
+          aSeed.z * boxSize.z
+        );
+        vec3 center = mod(raw - uCamPos + halfBox, boxSize) - halfBox + uCamPos;
+
+        vec2 horiz = vec2(cameraPosition.z - center.z, -(cameraPosition.x - center.x));
+        float hLen = length(horiz);
+        vec3 rightDir = hLen > 0.001 ? vec3(horiz.x / hLen, 0.0, horiz.y / hLen) : vec3(1.0, 0.0, 0.0);
+        vec3 streakDir = normalize(vec3(-0.125, 1.0, -0.04));
+
+        vec3 worldPos = center + rightDir * position.x + streakDir * position.y;
+        float dy = abs(center.y - uCamPos.y) / halfBox.y;
+        vFade = 1.0 - smoothstep(0.62, 1.0, dy);
+
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vFade;
+
+      void main() {
+        float xMask = 1.0 - smoothstep(0.18, 0.5, abs(vUv.x - 0.5));
+        float yMask = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.72, 1.0, vUv.y));
+        float alpha = xMask * yMask * vFade * 0.42;
+        if (alpha < 0.01) discard;
+        vec3 col = mix(vec3(0.45, 0.85, 1.0), vec3(0.95, 0.65, 0.98), vUv.y * 0.35);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+
+  const mesh = new THREE.InstancedMesh(geo, mat, dropCount);
+  mesh.name = 'tokyo-gpu-rain';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 6;
+  const ident = new THREE.Matrix4();
+  for (let i = 0; i < dropCount; i++) {
+    mesh.setMatrixAt(i, ident);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+
+  return { mesh, geometry: geo, material: mat };
+}
+
 function buildLandCurbsAndSkirtGeometry(
   samples: readonly TrackSample[],
   palette: CurbTerrainPalette,
@@ -1883,6 +2466,8 @@ function buildInstancedPropGroup(
     namePrefix: string;
     instanceColors?: readonly THREE.Color[];
     colorMaterialPattern?: RegExp;
+    materialModifier?: (mat: THREE.Material) => THREE.Material | null;
+    createdMaterials?: THREE.Material[];
   },
 ): { group: THREE.Group; instances: THREE.InstancedMesh[] } | null {
   const parts = propLoader.extractMeshParts(propId);
@@ -1896,7 +2481,15 @@ function buildInstancedPropGroup(
 
   for (let pIdx = 0; pIdx < parts.length; pIdx++) {
     const part = parts[pIdx];
-    const inst = new THREE.InstancedMesh(part.geometry, part.material, transforms.length);
+    const overrideMat = options.materialModifier ? options.materialModifier(part.material) : null;
+    if (overrideMat && options.createdMaterials) {
+      options.createdMaterials.push(overrideMat);
+    }
+    const inst = new THREE.InstancedMesh(
+      part.geometry,
+      overrideMat ?? part.material,
+      transforms.length,
+    );
     inst.name = `${options.namePrefix}-part-${pIdx}`;
     inst.castShadow = options.castShadow;
     inst.receiveShadow = options.receiveShadow;
@@ -1948,6 +2541,7 @@ export function buildTrackScene(
   const isOrbital = track.id === 'orbital_tube';
   const isCanyon = track.id === 'canyon_mirage';
   const isTemple = track.id === 'temple_canopy';
+  const isTokyo = track.id === 'neo_tokyo_drift';
 
   // 1. Road ribbon
   const roadTex = isOrbital
@@ -1956,16 +2550,24 @@ export function buildTrackScene(
       ? createDesertRoadTexture()
       : isTemple
         ? createJungleRoadTexture()
-        : createRoadTexture();
+        : isTokyo
+          ? createTokyoRoadTexture()
+          : createRoadTexture();
   textures.push(roadTex);
+  const roadRoughnessTex = isTokyo ? createTokyoWetRoughnessTexture() : null;
+  if (roadRoughnessTex) {
+    textures.push(roadRoughnessTex);
+  }
   const roadGeo = isOrbital
     ? buildSplitRoadRibbonGeometry(renderSamples, track.totalLength, TUBE_GLASS_STRIP_HALF_W)
     : buildRoadRibbonGeometry(renderSamples, track.totalLength);
   geometries.push(roadGeo);
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadTex,
-    roughness: isOrbital ? 0.45 : isCanyon || isTemple ? 0.88 : 0.85,
-    metalness: isOrbital ? 0.32 : 0.05,
+    roughnessMap: roadRoughnessTex ?? undefined,
+    roughness: isOrbital ? 0.45 : isTokyo ? 1.0 : isCanyon || isTemple ? 0.88 : 0.85,
+    metalness: isOrbital ? 0.32 : isTokyo ? 0.24 : 0.05,
+    envMapIntensity: isTokyo ? 1.55 : 1.0,
   });
   materials.push(roadMat);
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -2081,13 +2683,17 @@ export function buildTrackScene(
       ? 'start_gantry_desert'
       : isTemple
         ? 'start_gantry_jungle'
-        : 'start_gantry_sunset';
+        : isTokyo
+          ? 'start_gantry_tokyo'
+          : 'start_gantry_sunset';
     const mountGantryGlb = (model: THREE.Group) => {
       model.name = isCanyon
         ? 'start-gantry-desert'
         : isTemple
           ? 'start-gantry-jungle'
-          : 'start-gantry-sunset';
+          : isTokyo
+            ? 'start-gantry-tokyo'
+            : 'start-gantry-sunset';
       model.position.copy(toThreeVec(startSample.position));
       model.quaternion.setFromRotationMatrix(startBasis);
       model.traverse((obj) => {
@@ -2746,6 +3352,392 @@ export function buildTrackScene(
       receiveShadow: true,
       namePrefix: 'temple-stone-totems',
     });
+  } else if (isTokyo) {
+    // --- NEO-TOKYO DRIFT (MIDNIGHT WANGAN EXPRESSWAY, WINDOWED SKYLINE, CITY GRID & GPU RAIN) ---
+    const { map: cityGroundTex, emissiveMap: cityGroundEmitTex } =
+      createTokyoCityGroundTextures();
+    textures.push(cityGroundTex, cityGroundEmitTex);
+    const groundGeo = new THREE.PlaneGeometry(1080, 1080);
+    groundGeo.rotateX(-Math.PI / 2);
+    geometries.push(groundGeo);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: cityGroundTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: cityGroundEmitTex,
+      emissiveIntensity: 0.78,
+      roughness: 0.62,
+      metalness: 0.14,
+    });
+    materials.push(groundMat);
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.name = 'tokyo-city-ground';
+    groundMesh.position.set(84, -0.35, -10);
+    groundMesh.receiveShadow = true;
+    group.add(groundMesh);
+
+    // 1-Draw-Call 360° Distant Skyline Silhouette Cylinder fading into horizon fog (#171636)
+    const skylineTex = createTokyoSkylineBackdropTexture();
+    textures.push(skylineTex);
+    const skylineGeo = new THREE.CylinderGeometry(315, 315, 96, 48, 1, true);
+    geometries.push(skylineGeo);
+    const skylineMat = new THREE.MeshBasicMaterial({
+      map: skylineTex,
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: true,
+    });
+    materials.push(skylineMat);
+    const skylineMesh = new THREE.Mesh(skylineGeo, skylineMat);
+    skylineMesh.name = 'tokyo-distant-skyline';
+    skylineMesh.position.set(84, 34, -10);
+    skylineMesh.castShadow = false;
+    skylineMesh.receiveShadow = false;
+    group.add(skylineMesh);
+
+    const { curbGeo, shoulderGeo, barrierGeo, skirtGeo } =
+      buildLandCurbsAndSkirtGeometry(renderSamples, TOKYO_CURB_PALETTE);
+    const neonRailGeo = buildTokyoNeonTrimRailsGeometry(renderSamples);
+    geometries.push(curbGeo, shoulderGeo, barrierGeo, skirtGeo, neonRailGeo);
+
+    const curbMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const shoulderMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.55,
+      metalness: 0.2,
+    });
+    const barrierMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.42,
+      metalness: 0.35,
+    });
+    const skirtMat = new THREE.MeshStandardMaterial({
+      color: 0x161b29,
+      roughness: 0.72,
+      metalness: 0.28,
+      side: THREE.DoubleSide,
+    });
+    const neonRailMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      fog: false,
+    });
+    materials.push(curbMat, shoulderMat, barrierMat, skirtMat, neonRailMat);
+
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.name = 'track-curbs';
+    curbMesh.receiveShadow = true;
+    const shoulderMesh = new THREE.Mesh(shoulderGeo, shoulderMat);
+    shoulderMesh.name = 'track-shoulder';
+    shoulderMesh.receiveShadow = true;
+    const barrierMesh = new THREE.Mesh(barrierGeo, barrierMat);
+    barrierMesh.name = 'track-barriers';
+    barrierMesh.receiveShadow = true;
+    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    skirtMesh.name = 'track-skirt';
+    const neonRailMesh = new THREE.Mesh(neonRailGeo, neonRailMat);
+    neonRailMesh.name = 'tokyo-neon-trim-rails';
+    group.add(curbMesh, shoulderMesh, barrierMesh, skirtMesh, neonRailMesh);
+
+    // Elevated Expressway Concrete Piers (1 instanced draw call, castShadow = false)
+    const pierTransforms: THREE.Matrix4[] = [];
+    const pierDummy = new THREE.Object3D();
+    for (let i = 0; i < 48; i++) {
+      const s = getTrackPointAtT(track, i / 48);
+      if (s.position.y >= 4.0) {
+        const height = s.position.y - 1.35 + 0.35;
+        if (height > 1.2) {
+          pierDummy.position.set(s.position.x, -0.35 + height * 0.5, s.position.z);
+          pierDummy.rotation.set(0, Math.atan2(s.tangent.x, s.tangent.z), 0);
+          pierDummy.scale.set(1, height, 1);
+          pierDummy.updateMatrix();
+          pierTransforms.push(pierDummy.matrix.clone());
+        }
+      }
+    }
+    if (pierTransforms.length > 0) {
+      const pierGeo = new THREE.BoxGeometry(3.2, 1.0, 2.2);
+      geometries.push(pierGeo);
+      const pierMat = new THREE.MeshStandardMaterial({
+        color: 0x1e2538,
+        roughness: 0.78,
+        metalness: 0.18,
+      });
+      materials.push(pierMat);
+      const pierInst = new THREE.InstancedMesh(pierGeo, pierMat, pierTransforms.length);
+      pierInst.name = 'tokyo-expressway-piers';
+      pierInst.castShadow = false;
+      pierInst.receiveShadow = true;
+      for (let i = 0; i < pierTransforms.length; i++) {
+        pierInst.setMatrixAt(i, pierTransforms[i]);
+      }
+      pierInst.instanceMatrix.needsUpdate = true;
+      instancedMeshes.push(pierInst);
+      group.add(pierInst);
+    }
+
+    const mountInstancedTokyoProp = (
+      propId: PropId,
+      transforms: readonly THREE.Matrix4[],
+      options: {
+        castShadow: boolean;
+        receiveShadow: boolean;
+        namePrefix: string;
+        instanceColors?: readonly THREE.Color[];
+        colorMaterialPattern?: RegExp;
+        materialModifier?: (mat: THREE.Material) => THREE.Material | null;
+      },
+    ) => {
+      if (!propLoader || transforms.length === 0) return;
+      const fullOpts = { ...options, createdMaterials: materials };
+      const built = buildInstancedPropGroup(propLoader, propId, transforms, fullOpts);
+      if (built) {
+        group.add(built.group);
+        instancedMeshes.push(...built.instances);
+      } else {
+        void propLoader.loadOne(propId).then((loaded) => {
+          if (disposed || !loaded) return;
+          const inst = buildInstancedPropGroup(propLoader, propId, transforms, fullOpts);
+          if (!inst) return;
+          group.add(inst.group);
+          instancedMeshes.push(...inst.instances);
+        });
+      }
+    };
+
+    // 2 Towering Neon Torii Gates spanning cleanly over Expressway Launch & Overpass Return
+    const toriiTransforms: THREE.Matrix4[] = [];
+    const toriiBasis = new THREE.Matrix4();
+    for (const archT of [0.068, 0.895]) {
+      const s = getTrackPointAtT(track, archT);
+      toriiBasis.makeBasis(
+        toThreeVec(s.right),
+        toThreeVec(s.up),
+        toThreeVec(scaleVec3(s.tangent, -1)),
+      );
+      toriiBasis.setPosition(s.position.x, s.position.y - 0.25, s.position.z);
+      toriiTransforms.push(toriiBasis.clone());
+    }
+    mountInstancedTokyoProp('torii_neon_gate', toriiTransforms, {
+      castShadow: true,
+      receiveShadow: true,
+      namePrefix: 'tokyo-torii-gates',
+    });
+
+    // Instanced Expressway Streetlamps along outer curb edge (castShadow = false)
+    const lampTransforms: THREE.Matrix4[] = [];
+    const lampDummy = new THREE.Object3D();
+    for (let i = 0; i < 36; i++) {
+      const s = getTrackPointAtT(track, (i + 0.25) / 36);
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = s.roadWidth * 0.5 + CURB_WIDTH + TOKYO_CURB_PALETTE.shoulderExtra + 0.55;
+      const lx = s.position.x + s.right.x * side * dist;
+      const lz = s.position.z + s.right.z * side * dist;
+      const q = queryClosestTrackPoint(track, { x: lx, y: s.position.y, z: lz });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 0.9) {
+        lampDummy.position.set(lx, s.position.y - 0.1, lz);
+        // Aim overhanging lamp head horizontally inward toward centerline
+        lampDummy.rotation.set(0, Math.atan2(s.position.x - lx, s.position.z - lz), 0);
+        lampDummy.scale.setScalar(1.0);
+        lampDummy.updateMatrix();
+        lampTransforms.push(lampDummy.matrix.clone());
+      }
+    }
+    mountInstancedTokyoProp('highway_lamp', lampTransforms, {
+      castShadow: false,
+      receiveShadow: false,
+      namePrefix: 'tokyo-highway-lamps',
+    });
+
+    // Instanced Holo Billboards framing Shibuya hairpins & Wangan curve (castShadow = false)
+    const billboardTransforms: THREE.Matrix4[] = [];
+    const bbDummy = new THREE.Object3D();
+    for (const bbSpec of [
+      { t: 0.14, side: -1, dist: 16.5 },
+      { t: 0.24, side: 1, dist: 17.5 },
+      { t: 0.42, side: 1, dist: 16.0 },
+      { t: 0.49, side: 1, dist: 16.0 },
+      { t: 0.56, side: -1, dist: 16.0 },
+      { t: 0.65, side: -1, dist: 16.0 },
+      { t: 0.72, side: 1, dist: 16.0 },
+      { t: 0.79, side: -1, dist: 16.5 },
+      { t: 0.85, side: 1, dist: 17.0 },
+      { t: 0.94, side: -1, dist: 17.0 },
+    ]) {
+      const s = getTrackPointAtT(track, bbSpec.t);
+      const bx = s.position.x + s.right.x * bbSpec.side * bbSpec.dist;
+      const bz = s.position.z + s.right.z * bbSpec.side * bbSpec.dist;
+      const q = queryClosestTrackPoint(track, { x: bx, y: 0, z: bz });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 10.0) {
+        bbDummy.position.set(bx, Math.max(-0.2, s.position.y - 2.0), bz);
+        bbDummy.rotation.set(0, Math.atan2(s.position.x - bx, s.position.z - bz), 0);
+        bbDummy.scale.setScalar(1.35);
+        bbDummy.updateMatrix();
+        billboardTransforms.push(bbDummy.matrix.clone());
+      }
+    }
+    const { map: billMap, emissiveMap: billEmit } = createTokyoBillboardTextures();
+    textures.push(billMap, billEmit);
+    mountInstancedTokyoProp('holo_billboard', billboardTransforms, {
+      castShadow: false,
+      receiveShadow: false,
+      namePrefix: 'tokyo-holo-billboards',
+      materialModifier: (mat) => {
+        if (!mat.name.includes('Bill_Screen') || !(mat instanceof THREE.MeshStandardMaterial)) {
+          return null;
+        }
+        const m = mat.clone();
+        m.color.setHex(0xffffff);
+        m.map = billMap;
+        m.emissive.setHex(0xffffff);
+        m.emissiveMap = billEmit;
+        m.emissiveIntensity = 1.05;
+        m.roughness = 0.28;
+        m.metalness = 0.1;
+        m.needsUpdate = true;
+        return m;
+      },
+    });
+
+    // Instanced Cyber Skyline Towers A & B (dense mid-rise blocks + tall outer skyline + inner infill, castShadow = false)
+    const { map: winMap, emissiveMap: winEmit } = createTokyoWindowFacadeTextures();
+    textures.push(winMap, winEmit);
+
+    const towerATransforms: THREE.Matrix4[] = [];
+    const towerAColors: THREE.Color[] = [];
+    const towerBTransforms: THREE.Matrix4[] = [];
+    const towerBColors: THREE.Color[] = [];
+    const twDummy = new THREE.Object3D();
+
+    const towerTintPalette = [
+      new THREE.Color(0xffffff),
+      new THREE.Color(0xe6f6ff),
+      new THREE.Color(0xffeaf6),
+      new THREE.Color(0xf2eaff),
+    ];
+
+    // Dense mid-rise city perimeter ring (closes empty ground gaps cleanly without crowding road)
+    for (let i = 0; i < 60; i++) {
+      const ang = (i / 60) * Math.PI * 2 + 0.02;
+      const rad = 112 + (i % 3) * 26 + ((i * 19) % 18);
+      const tx = 86 + Math.cos(ang) * rad;
+      const tz = -10 + Math.sin(ang) * rad;
+      const q = queryClosestTrackPoint(track, { x: tx, y: 0, z: tz });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 15.5) {
+        const scXZ = 0.92 + ((i * 7) % 4) * 0.16;
+        const scY = 0.52 + ((i * 11) % 5) * 0.14;
+        twDummy.position.set(tx, -0.35, tz);
+        twDummy.rotation.set(0, ((i % 4) * Math.PI) * 0.5, 0);
+        twDummy.scale.set(scXZ, scY, scXZ);
+        twDummy.updateMatrix();
+        if (i % 2 === 0) {
+          towerATransforms.push(twDummy.matrix.clone());
+          towerAColors.push(towerTintPalette[i % towerTintPalette.length]);
+        } else {
+          towerBTransforms.push(twDummy.matrix.clone());
+          towerBColors.push(towerTintPalette[(i + 1) % towerTintPalette.length]);
+        }
+      }
+    }
+
+    // Tall outer skyscraper skyline rings
+    for (let i = 0; i < 64; i++) {
+      const ang = (i / 64) * Math.PI * 2 + 0.05;
+      const ring = i % 3;
+      const rad = 164 + ring * 44 + ((i * 29) % 30);
+      const tx = 86 + Math.cos(ang) * rad;
+      const tz = -10 + Math.sin(ang) * rad;
+      const q = queryClosestTrackPoint(track, { x: tx, y: 0, z: tz });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 20.0) {
+        const scXZ = 1.15 + ((i * 7) % 5) * 0.24;
+        const scY = 1.05 + ((i * 13) % 7) * 0.25;
+        twDummy.position.set(tx, -0.35, tz);
+        twDummy.rotation.set(0, ((i % 4) * Math.PI) * 0.5, 0);
+        twDummy.scale.set(scXZ, scY, scXZ);
+        twDummy.updateMatrix();
+        if (i % 2 === 0) {
+          towerATransforms.push(twDummy.matrix.clone());
+          towerAColors.push(towerTintPalette[i % towerTintPalette.length]);
+        } else {
+          towerBTransforms.push(twDummy.matrix.clone());
+          towerBColors.push(towerTintPalette[(i + 1) % towerTintPalette.length]);
+        }
+      }
+    }
+
+    // Inner-district downtown blocks around Wangan & Shibuya courtyard gaps
+    for (const spot of [
+      { x: 48, z: -52, sc: 1.05, scY: 1.1, b: false },
+      { x: 92, z: -82, sc: 1.25, scY: 1.35, b: true },
+      { x: 136, z: -46, sc: 1.15, scY: 1.22, b: false },
+      { x: 152, z: 24, sc: 1.0, scY: 0.9, b: true },
+      { x: 152, z: 58, sc: 0.9, scY: 0.7, b: false },
+      { x: 93, z: 72, sc: 0.9, scY: 0.78, b: false },
+      { x: 34, z: 42, sc: 1.05, scY: 1.0, b: true },
+      { x: 34, z: -8, sc: 0.92, scY: 0.75, b: false },
+      { x: -34, z: -38, sc: 1.05, scY: 0.95, b: true },
+      { x: -36, z: 36, sc: 0.98, scY: 0.85, b: false },
+    ]) {
+      const q = queryClosestTrackPoint(track, { x: spot.x, y: 0, z: spot.z });
+      if (q.distanceFromCenter >= q.roadWidth * 0.5 + 14.5) {
+        twDummy.position.set(spot.x, -0.35, spot.z);
+        twDummy.rotation.set(0, (Math.abs(spot.x) % 4) * (Math.PI * 0.5), 0);
+        twDummy.scale.set(spot.sc, spot.scY, spot.sc);
+        twDummy.updateMatrix();
+        if (spot.b) {
+          towerBTransforms.push(twDummy.matrix.clone());
+          towerBColors.push(towerTintPalette[2]);
+        } else {
+          towerATransforms.push(twDummy.matrix.clone());
+          towerAColors.push(towerTintPalette[1]);
+        }
+      }
+    }
+
+    const modifyTowerWindowMat = (mat: THREE.Material): THREE.Material | null => {
+      if (!mat.name.includes('WindowWall') || !(mat instanceof THREE.MeshStandardMaterial)) {
+        return null;
+      }
+      const m = mat.clone();
+      m.color.setHex(0xffffff);
+      m.map = winMap;
+      m.emissive.setHex(0xffffff);
+      m.emissiveMap = winEmit;
+      m.emissiveIntensity = 0.95;
+      m.roughness = 0.28;
+      m.metalness = 0.35;
+      m.needsUpdate = true;
+      return m;
+    };
+
+    mountInstancedTokyoProp('cyber_tower_a', towerATransforms, {
+      castShadow: false,
+      receiveShadow: false,
+      namePrefix: 'tokyo-skyline-a',
+      instanceColors: towerAColors,
+      colorMaterialPattern: /WindowWall/,
+      materialModifier: modifyTowerWindowMat,
+    });
+    mountInstancedTokyoProp('cyber_tower_b', towerBTransforms, {
+      castShadow: false,
+      receiveShadow: false,
+      namePrefix: 'tokyo-skyline-b',
+      instanceColors: towerBColors,
+      colorMaterialPattern: /WindowWall/,
+      materialModifier: modifyTowerWindowMat,
+    });
+
+    // 1-Draw-Call GPU Midnight Rain
+    const gpuRain = createTokyoRainInstancedMesh();
+    geometries.push(gpuRain.geometry);
+    materials.push(gpuRain.material);
+    instancedMeshes.push(gpuRain.mesh);
+    animatedShaderMats.push(gpuRain.material);
+    group.add(gpuRain.mesh);
   } else if (!isOrbital) {
     // --- SUNSET CIRCUIT ---
     const grassTex = createGrassTexture();
@@ -3285,10 +4277,13 @@ export function buildTrackScene(
 
   return {
     group,
-    update(timeSeconds: number) {
+    update(timeSeconds: number, cameraPos?: Vec3) {
       for (const mat of animatedShaderMats) {
         if (mat.uniforms.uTime) {
           mat.uniforms.uTime.value = timeSeconds;
+        }
+        if (cameraPos && mat.uniforms.uCamPos) {
+          mat.uniforms.uCamPos.value.set(cameraPos.x, cameraPos.y, cameraPos.z);
         }
       }
     },

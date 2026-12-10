@@ -340,11 +340,54 @@ const TEMPLE_CANOPY_BLUEPRINT: TrackBlueprint = {
   ],
 };
 
+const NEO_TOKYO_DRIFT_BLUEPRINT: TrackBlueprint = {
+  controlPoints: [
+    // Sector 1: Torii Expressway Launch (+8m flat straight heading -Z along X = 0)
+    { position: vec3(0, 8.0, 20), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 8.0, -70), bank: 0, width: DEFAULT_ROAD_WIDTH },
+    // Sector 2: Wangan Skyline Sweeper (+8m -> +16m)
+    { position: vec3(28, 11.2, -135), bank: -0.14, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(95, 15.0, -162), bank: -0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(168, 16.0, -125), bank: -0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(195, 12.5, -52), bank: -0.15, width: DEFAULT_ROAD_WIDTH },
+    // Sector 3: Shibuya Neon Hairpin District (+12.5m -> +2m street-level double-hairpin)
+    { position: vec3(190, 4.5, 36), bank: 0.06, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(166, 2.0, 108), bank: -0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(118, 2.0, 106), bank: -0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(118, 2.0, 38), bank: 0.16, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(68, 2.2, 34), bank: 0.18, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(68, 2.5, 108), bank: -0.14, width: DEFAULT_ROAD_WIDTH },
+    // Sector 4: Overpass Climb & Twin-Boost Finish Straight (+2.5m -> +8m)
+    { position: vec3(22, 5.2, 134), bank: -0.12, width: DEFAULT_ROAD_WIDTH },
+    { position: vec3(0, 8.0, 82), bank: 0, width: DEFAULT_ROAD_WIDTH },
+  ],
+  boostPadSpecs: [
+    // Wangan Skyline Sweeper boost launch
+    { tCenter: 0.25, lateralOffset: 0.0, width: 5.0, length: 9.5 },
+    // Shibuya back-straight boost between hairpins
+    { tCenter: 0.62, lateralOffset: 0.0, width: 4.5, length: 9.0 },
+    // Twin-boost finish straight
+    { tCenter: 0.91, lateralOffset: -3.0, width: 4.5, length: 9.0 },
+    { tCenter: 0.96, lateralOffset: 3.0, width: 4.5, length: 9.0 },
+  ],
+  energyPadSpecs: [
+    // Inside apex of Wangan exit
+    { tCenter: 0.38, lateralOffset: 4.2, width: 4.0, length: 7.5 },
+    // Risky inside apex of Hairpin 1
+    { tCenter: 0.54, lateralOffset: 4.4, width: 4.0, length: 7.5 },
+    // Risky inside apex of Hairpin 2
+    { tCenter: 0.72, lateralOffset: -4.4, width: 4.0, length: 7.5 },
+    // Overpass climb entry
+    { tCenter: 0.84, lateralOffset: 3.8, width: 4.0, length: 7.5 },
+  ],
+};
+
 const BLUEPRINTS_BY_ID: Record<TrackId, TrackBlueprint> = {
   sunset_circuit: SUNSET_CIRCUIT_BLUEPRINT,
   orbital_tube: ORBITAL_TUBE_BLUEPRINT,
   canyon_mirage: CANYON_MIRAGE_BLUEPRINT,
   temple_canopy: TEMPLE_CANOPY_BLUEPRINT,
+  neo_tokyo_drift: NEO_TOKYO_DRIFT_BLUEPRINT,
 };
 
 function evaluateRawSpline(

@@ -79,14 +79,13 @@ export class SceneManager {
         varying vec3 vWorldPos;
         void main() {
           vec3 dir = normalize(vWorldPos);
-          float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-          float skyT = pow(max(dir.y, 0.0), 0.55);
+          float skyT = pow(max(dir.y, 0.0), 0.72);
           vec3 col = mix(bottomColor, topColor, skyT);
           if (nebulaStrength > 0.01) {
-            float band = exp(-pow((dir.y - 0.05) * 4.5, 2.0));
-            float swirl = 0.5 + 0.5 * sin(dir.x * 3.5 + dir.z * 2.5);
+            float band = exp(-pow((dir.y - 0.03) * 3.1, 2.0));
+            float swirl = 0.72 + 0.28 * sin(dir.x * 2.5 + dir.z * 2.0);
             col += nebulaColor * band * swirl * nebulaStrength;
-            col = mix(bottomColor * 0.7, col, smoothstep(0.0, 0.55, h));
+            col = mix(bottomColor * 0.88, col, smoothstep(-0.18, 0.06, dir.y));
           }
           gl_FragColor = vec4(col, 1.0);
         }
@@ -271,6 +270,52 @@ export class SceneManager {
       pMoss.lookAt(0, 0, 0);
 
       envScene.add(pSun, pCanopy, pMoss);
+    } else if (theme === 'neo_tokyo_drift') {
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0x0b0d24,
+        side: THREE.BackSide,
+      });
+      disposables.push(domeMat);
+      envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+      const panelGeo = new THREE.PlaneGeometry(12, 7);
+      disposables.push(panelGeo);
+
+      const magentaPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xec4899).multiplyScalar(2.6),
+        side: THREE.DoubleSide,
+      });
+      const cyanPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x22d3ee).multiplyScalar(2.5),
+        side: THREE.DoubleSide,
+      });
+      const amberPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xf59e0b).multiplyScalar(2.1),
+        side: THREE.DoubleSide,
+      });
+      const skyPanelMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x93c5fd).multiplyScalar(1.35),
+        side: THREE.DoubleSide,
+      });
+      disposables.push(magentaPanelMat, cyanPanelMat, amberPanelMat, skyPanelMat);
+
+      const pMag = new THREE.Mesh(panelGeo, magentaPanelMat);
+      pMag.position.set(7, 3.8, 4.5);
+      pMag.lookAt(0, 0, 0);
+
+      const pCyan = new THREE.Mesh(panelGeo, cyanPanelMat);
+      pCyan.position.set(-7, 3.8, -4.5);
+      pCyan.lookAt(0, 0, 0);
+
+      const pAmber = new THREE.Mesh(panelGeo, amberPanelMat);
+      pAmber.position.set(-2, 3.2, 7.5);
+      pAmber.lookAt(0, 0, 0);
+
+      const pTop = new THREE.Mesh(panelGeo, skyPanelMat);
+      pTop.position.set(0, 8, 0);
+      pTop.lookAt(0, 0, 0);
+
+      envScene.add(pMag, pCyan, pAmber, pTop);
     } else {
       const domeMat = new THREE.MeshBasicMaterial({
         color: 0x5aa8e8,
@@ -324,7 +369,9 @@ export class SceneManager {
           ? 0.9
           : theme === 'temple_canopy'
             ? 0.78
-            : 0.85;
+            : theme === 'neo_tokyo_drift'
+              ? 1.05
+              : 0.85;
     if (prevTarget) {
       prevTarget.dispose();
     }
@@ -373,6 +420,20 @@ export class SceneManager {
       this.hemiLight.intensity = 0.86;
       this.sunLight.color.setHex(0xffe7b8);
       this.sunLight.intensity = 1.95;
+    } else if (theme === 'neo_tokyo_drift') {
+      const bg = new THREE.Color(0x171636);
+      this.scene.background = bg;
+      this.scene.fog = new THREE.Fog(0x171636, 130, 390);
+      this.skyUniforms.topColor.value.setHex(0x090e29);
+      this.skyUniforms.bottomColor.value.setHex(0x1c1840);
+      this.skyUniforms.nebulaColor.value.setHex(0x6d287d);
+      this.skyUniforms.nebulaStrength.value = 0.34;
+
+      this.hemiLight.color.setHex(0x67e8f9);
+      this.hemiLight.groundColor.setHex(0x281454);
+      this.hemiLight.intensity = 0.96;
+      this.sunLight.color.setHex(0xdbeafe);
+      this.sunLight.intensity = 2.1;
     } else {
       const bg = new THREE.Color(0x9ed9ff);
       this.scene.background = bg;

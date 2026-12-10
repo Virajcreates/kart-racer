@@ -1,4 +1,9 @@
-export type TrackId = 'sunset_circuit' | 'orbital_tube' | 'canyon_mirage' | 'temple_canopy';
+export type TrackId =
+  | 'sunset_circuit'
+  | 'orbital_tube'
+  | 'canyon_mirage'
+  | 'temple_canopy'
+  | 'neo_tokyo_drift';
 
 export interface TrackMeta {
   readonly id: TrackId;
@@ -52,6 +57,16 @@ export const TRACK_CATALOG: readonly TrackMeta[] = [
     wallShoulderWidth: 2.2,
     hasOffRoadSlowdown: true,
   },
+  {
+    id: 'neo_tokyo_drift',
+    name: 'Neo-Tokyo Drift',
+    theme: 'neo_tokyo_drift',
+    subtitle: 'Midnight Wangan Expressway & Neon Hairpins',
+    accentColor: '#ec4899',
+    lengthLabel: '~992 m',
+    wallShoulderWidth: 0.6,
+    hasOffRoadSlowdown: false,
+  },
 ];
 
 export const TRACKS_BY_ID: Record<TrackId, TrackMeta> = {
@@ -59,4 +74,5 @@ export const TRACKS_BY_ID: Record<TrackId, TrackMeta> = {
   orbital_tube: TRACK_CATALOG[1],
   canyon_mirage: TRACK_CATALOG[2],
   temple_canopy: TRACK_CATALOG[3],
+  neo_tokyo_drift: TRACK_CATALOG[4],
 };
