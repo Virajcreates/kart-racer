@@ -31,6 +31,7 @@ export class AudioEngine {
   private settings: AudioSettings;
   private readonly listeners = new Set<AudioListener>();
   private readonly unlockListeners = new Set<UnlockListener>();
+  private readonly suspendReasons = new Set<'ad' | 'hidden' | 'rotate'>();
   private unlocked = false;
   private lastOrbWarnMs = 0;
   private lastWrongWayWarnMs = 0;
@@ -46,6 +47,7 @@ export class AudioEngine {
     };
 
     this.unlockHandler = () => {
+      if (this.suspendReasons.size > 0) return;
       this.ensureInitialized();
       if (this.ctx && this.ctx.state === 'suspended') {
         void this.ctx.resume().then(() => {
@@ -196,13 +198,41 @@ export class AudioEngine {
     this.notify();
   }
 
+  public setExternalSuspend(reason: 'ad' | 'hidden' | 'rotate', suspended: boolean): void {
+    if (suspended) {
+      this.suspendReasons.add(reason);
+      this.silenceContinuous();
+      this.applyBusGains();
+      if (this.ctx && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else {
+      this.suspendReasons.delete(reason);
+      if (this.suspendReasons.size === 0) {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          void this.ctx.resume().then(() => {
+            this.applyBusGains();
+            this.checkUnlocked();
+          }).catch(() => {});
+        } else {
+          this.applyBusGains();
+        }
+      }
+    }
+  }
+
+  public isExternallySuspended(): boolean {
+    return this.suspendReasons.size > 0;
+  }
+
   private applyBusGains(): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     // Square slider values for perceptual dB loudness curve
-    const masterEffective = this.settings.muted
-      ? 0
-      : this.settings.volume * this.settings.volume;
+    const masterEffective =
+      this.settings.muted || this.suspendReasons.size > 0
+        ? 0
+        : this.settings.volume * this.settings.volume;
     this.masterGain.gain.setTargetAtTime(masterEffective, now, 0.02);
 
     if (this.engineBus) {
@@ -345,7 +375,7 @@ export class AudioEngine {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
-    if (!params.active) {
+    if (!params.active || this.settings.muted || this.suspendReasons.size > 0) {
       this.engineGain?.gain.setTargetAtTime(0, now, 0.08);
       this.skidGain?.gain.setTargetAtTime(0, now, 0.06);
       return;
@@ -388,7 +418,15 @@ export class AudioEngine {
     delaySec = 0,
     jitter = 0.03,
   ): void {
-    if (!this.ctx || !bus || this.ctx.state !== 'running') return;
+    if (
+      !this.ctx ||
+      !bus ||
+      this.ctx.state !== 'running' ||
+      this.settings.muted ||
+      this.suspendReasons.size > 0
+    ) {
+      return;
+    }
     const t0 = this.ctx.currentTime + delaySec;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -434,7 +472,9 @@ export class AudioEngine {
       !this.ctx ||
       !this.sfxBus ||
       !this.noiseBuffer ||
-      this.ctx.state !== 'running'
+      this.ctx.state !== 'running' ||
+      this.settings.muted ||
+      this.suspendReasons.size > 0
     ) {
       return;
     }

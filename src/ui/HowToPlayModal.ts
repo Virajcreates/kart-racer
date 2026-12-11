@@ -62,14 +62,14 @@ export class HowToPlayModal implements GameScreen {
             <h2 class="sheet-title">HOW TO PLAY</h2>
           </div>
           <button type="button" class="arcade-back-btn" id="manual-back-btn">
-            <span>${UI_ICONS.back} BACK <kbd>ESC</kbd></span>
+            <span>${UI_ICONS.back} BACK <kbd class="hint-desktop">ESC</kbd></span>
           </button>
         </header>
 
         <div class="manual-scroll">
           <section class="manual-section">
             <h3 class="manual-heading">CONTROLS</h3>
-            <div class="controls-legend-grid">
+            <div class="controls-legend-grid controls-desktop">
               <div class="control-bind"><span class="bind-action">DRIVE / BRAKE</span><span class="bind-keys"><kbd>W</kbd><kbd>S</kbd> or <kbd>&uarr;</kbd><kbd>&darr;</kbd> <span class="bind-pad">RT / LT</span></span></div>
               <div class="control-bind"><span class="bind-action">STEER</span><span class="bind-keys"><kbd>A</kbd><kbd>D</kbd> or <kbd>&larr;</kbd><kbd>&rarr;</kbd> <span class="bind-pad">L-STICK</span></span></div>
               <div class="control-bind"><span class="bind-action">HOP &amp; DRIFT</span><span class="bind-keys"><kbd>SPACE</kbd> <span class="bind-pad">RB</span></span></div>
@@ -77,11 +77,17 @@ export class HowToPlayModal implements GameScreen {
               <div class="control-bind"><span class="bind-action">PAUSE MENU</span><span class="bind-keys"><kbd>ESC</kbd> / <kbd>P</kbd> <span class="bind-pad">START</span></span></div>
               <div class="control-bind"><span class="bind-action">QUICK MUTE</span><span class="bind-keys"><kbd>M</kbd></span></div>
             </div>
+            <div class="controls-legend-grid controls-touch">
+              <div class="control-bind"><span class="bind-action">GAS / BRAKE</span><span class="bind-keys">AUTO-GAS &bull; BRAKE PAD</span></div>
+              <div class="control-bind"><span class="bind-action">STEER</span><span class="bind-keys">LEFT &amp; RIGHT PADS</span></div>
+              <div class="control-bind"><span class="bind-action">HOP &amp; DRIFT</span><span class="bind-keys">HOLD DRIFT PAD</span></div>
+              <div class="control-bind"><span class="bind-action">ACTIVE SKILL</span><span class="bind-keys">TAP SKILL PAD</span></div>
+            </div>
           </section>
 
           <section class="manual-section">
             <h3 class="manual-heading">3-TIER DRIFT MINI-TURBO</h3>
-            <p class="manual-lead">Tap <kbd>SPACE</kbd> while turning into a corner to hop and lock a power-slide. Hold the slide to charge sparks, then release for a burst of speed:</p>
+            <p class="manual-lead"><span class="hint-desktop">Tap <kbd>SPACE</kbd> while turning into a corner</span><span class="hint-touch">Hold <strong>DRIFT</strong> while steering into a corner</span> to hop and lock a power-slide. Hold the slide to charge sparks, then release for a burst of speed:</p>
             <div class="drift-tiers-bar">
               <div class="drift-tier-chip is-t1">
                 <span class="tier-pip"></span>

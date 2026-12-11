@@ -101,18 +101,21 @@ export class CharacterSelect implements GameScreen {
             <h2 class="sheet-title">SOLO GRAND PRIX</h2>
           </div>
           <button type="button" class="arcade-back-btn" id="char-back-btn">
-            <span>${UI_ICONS.back} BACK <kbd>ESC</kbd></span>
+            <span>${UI_ICONS.back} BACK <kbd class="hint-desktop">ESC</kbd></span>
           </button>
         </header>
 
-        <div class="setup-section-label">SELECT CIRCUIT</div>
-        <div class="gp-track-grid">${tracksHtml}</div>
+        <div class="setup-scroll">
+          <div class="setup-section-label">SELECT CIRCUIT</div>
+          <div class="gp-track-grid">${tracksHtml}</div>
 
-        <div class="setup-section-label">SELECT RACER &amp; SKILL (5-KART GRAND PRIX)</div>
-        <div class="gp-racer-grid">${cardsHtml}</div>
+          <div class="setup-section-label">SELECT RACER &amp; SKILL (5-KART GRAND PRIX)</div>
+          <div class="gp-racer-grid">${cardsHtml}</div>
+        </div>
 
         <footer class="setup-footer">
-          <span class="setup-hint"><kbd>1</kbd>-<kbd>5</kbd> Racer &bull; <kbd>ENTER</kbd> Launch</span>
+          <span class="setup-hint hint-desktop"><kbd>1</kbd>-<kbd>5</kbd> Racer &bull; <kbd>ENTER</kbd> Launch</span>
+          <span class="setup-hint hint-touch">Tap Circuit &amp; Racer &bull; Start Race</span>
           <button type="button" class="gp-hero-btn" id="char-start-btn">
             <span>${UI_ICONS.flag} START RACE</span>
           </button>

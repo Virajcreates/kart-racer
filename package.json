@@ -25,7 +25,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build --base=./",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "zip:poki": "node tools/zip_poki.mjs",
+    "build:poki": "npm run build && npm run zip:poki"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

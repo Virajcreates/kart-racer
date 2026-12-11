@@ -10,7 +10,7 @@ import {
 export interface TitleScreenCallbacks {
   readonly onPlayGame: () => void;
   readonly onChampionship: () => void;
-  readonly onMultiplayer: () => void;
+  readonly onMultiplayer?: () => void;
   readonly onHowToPlay: () => void;
   readonly onSettings: () => void;
 }
@@ -21,7 +21,6 @@ export class TitleScreen implements GameScreen {
   private readonly root: HTMLDivElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly champBtn: HTMLButtonElement;
-  private readonly multiBtn: HTMLButtonElement;
   private readonly manualBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
   private readonly noticeEl: HTMLDivElement;
@@ -54,7 +53,7 @@ export class TitleScreen implements GameScreen {
             <span class="emblem-word-top">TURBO KART</span>
             <span class="emblem-word-bot">ARENA</span>
           </h1>
-          <div class="emblem-tag">ARCADE GRAND PRIX &bull; 4-PLAYER P2P</div>
+          <div class="emblem-tag">ARCADE GRAND PRIX &bull; 5 CIRCUITS</div>
         </header>
 
         <div class="title-notice-banner" id="title-notice-banner" style="display:none" role="status"></div>
@@ -74,18 +73,8 @@ export class TitleScreen implements GameScreen {
             <span class="rail-inner">
               <span class="rail-icon">${UI_ICONS.trophy}</span>
               <span class="rail-copy">
-                <span class="rail-label">F1 CHAMPIONSHIP</span>
-                <span class="rail-hint">5-ROUND SEASON &bull; COMBAT / PURE GP</span>
-              </span>
-            </span>
-          </button>
-
-          <button type="button" class="arcade-rail-btn is-cyan" id="title-btn-multi">
-            <span class="rail-inner">
-              <span class="rail-icon">${UI_ICONS.multiplayer}</span>
-              <span class="rail-copy">
-                <span class="rail-label">MULTIPLAYER</span>
-                <span class="rail-hint">CREATE OR JOIN P2P ROOM</span>
+                <span class="rail-label">GRAND PRIX</span>
+                <span class="rail-hint">5-ROUND WORLD GP &bull; COMBAT / PURE GP</span>
               </span>
             </span>
           </button>
@@ -115,7 +104,8 @@ export class TitleScreen implements GameScreen {
           <span class="version-badge"><span>V3.0 GRAND PRIX</span></span>
           <div class="audio-unlock-pill" id="title-audio-hint">
             <span class="audio-hint-dot" aria-hidden="true"></span>
-            <span>PRESS ANY KEY / CLICK TO ENABLE SFX</span>
+            <span class="hint-desktop">PRESS ANY KEY / CLICK TO ENABLE SFX</span>
+            <span class="hint-touch">TAP SCREEN TO ENABLE SFX</span>
           </div>
         </footer>
       </div>
@@ -125,7 +115,6 @@ export class TitleScreen implements GameScreen {
 
     this.playBtn = this.root.querySelector('#title-btn-play')!;
     this.champBtn = this.root.querySelector('#title-btn-champ')!;
-    this.multiBtn = this.root.querySelector('#title-btn-multi')!;
     this.manualBtn = this.root.querySelector('#title-btn-manual')!;
     this.settingsBtn = this.root.querySelector('#title-btn-settings')!;
     this.noticeEl = this.root.querySelector('#title-notice-banner')!;
@@ -144,12 +133,6 @@ export class TitleScreen implements GameScreen {
       this.lastFocusedBtn = this.champBtn;
       this.audio.playUiConfirm();
       this.callbacks.onChampionship();
-    });
-
-    this.multiBtn.addEventListener('click', () => {
-      this.lastFocusedBtn = this.multiBtn;
-      this.audio.playUiConfirm();
-      this.callbacks.onMultiplayer();
     });
 
     this.manualBtn.addEventListener('click', () => {

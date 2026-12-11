@@ -97,37 +97,40 @@ export class TournamentSetup implements GameScreen {
         <header class="sheet-header">
           <div class="sheet-title-wrap">
             <div class="sheet-checker" aria-hidden="true"></div>
-            <h2 class="sheet-title">${UI_ICONS.trophy} F1 CHAMPIONSHIP</h2>
+            <h2 class="sheet-title">${UI_ICONS.trophy} WORLD GP CHAMPIONSHIP</h2>
           </div>
           <button type="button" class="arcade-back-btn" id="champ-back-btn">
-            <span>${UI_ICONS.back} BACK <kbd>ESC</kbd></span>
+            <span>${UI_ICONS.back} BACK <kbd class="hint-desktop">ESC</kbd></span>
           </button>
         </header>
 
-        <div class="setup-section-label">5-ROUND SEASON CALENDAR (25-18-15-12-10 +1 FL)</div>
-        <div class="champ-calendar-strip">${calendarHtml}</div>
+        <div class="setup-scroll">
+          <div class="setup-section-label">5-ROUND SEASON CALENDAR (25-18-15-12-10 +1 FL)</div>
+          <div class="champ-calendar-strip">${calendarHtml}</div>
 
-        <div class="setup-section-label">SELECT CHAMPIONSHIP RULESET</div>
-        <div class="champ-ruleset-grid">
-          <button type="button" class="champ-rule-btn is-selected" data-ruleset="skills" aria-pressed="true">
-            <span class="champ-rule-inner">
-              <span class="champ-rule-title">COMBAT GP (SKILLS ON)</span>
-              <span class="champ-rule-sub">All Character Abilities + Energy Pads Active</span>
-            </span>
-          </button>
-          <button type="button" class="champ-rule-btn" data-ruleset="no_skills" aria-pressed="false">
-            <span class="champ-rule-inner">
-              <span class="champ-rule-title">PURE GP (SKILLS OFF)</span>
-              <span class="champ-rule-sub">Pure F1 Driving &mdash; No Abilities, Pure Pace</span>
-            </span>
-          </button>
+          <div class="setup-section-label">SELECT CHAMPIONSHIP RULESET</div>
+          <div class="champ-ruleset-grid">
+            <button type="button" class="champ-rule-btn is-selected" data-ruleset="skills" aria-pressed="true">
+              <span class="champ-rule-inner">
+                <span class="champ-rule-title">COMBAT GP (SKILLS ON)</span>
+                <span class="champ-rule-sub">All Character Abilities + Energy Pads Active</span>
+              </span>
+            </button>
+            <button type="button" class="champ-rule-btn" data-ruleset="no_skills" aria-pressed="false">
+              <span class="champ-rule-inner">
+                <span class="champ-rule-title">PURE GP (SKILLS OFF)</span>
+                <span class="champ-rule-sub">Pure GP Driving &mdash; No Abilities, Pure Pace</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="setup-section-label">SELECT DRIVER (POLE GRID ORDER ROUNDS 2-5)</div>
+          <div class="gp-racer-grid">${cardsHtml}</div>
         </div>
 
-        <div class="setup-section-label">SELECT DRIVER (POLE GRID ORDER ROUNDS 2-5)</div>
-        <div class="gp-racer-grid">${cardsHtml}</div>
-
         <footer class="setup-footer">
-          <span class="setup-hint"><kbd>1</kbd>-<kbd>5</kbd> Driver &bull; <kbd>ENTER</kbd> Launch</span>
+          <span class="setup-hint hint-desktop"><kbd>1</kbd>-<kbd>5</kbd> Driver &bull; <kbd>ENTER</kbd> Launch</span>
+          <span class="setup-hint hint-touch">Tap Driver &bull; Launch</span>
           <button type="button" class="gp-hero-btn is-champ" id="champ-start-btn">
             <span>${UI_ICONS.trophy} START CHAMPIONSHIP</span>
           </button>

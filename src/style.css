@@ -434,7 +434,7 @@ kbd {
 
 .arcade-sheet {
   width: min(630px, 94vw);
-  max-height: 92vh;
+  max-height: calc(100dvh - 16px);
   display: flex;
   flex-direction: column;
   background: var(--asphalt-panel);
@@ -450,6 +450,7 @@ kbd {
 }
 
 .sheet-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -817,13 +818,22 @@ kbd {
   color: var(--slate-text);
 }
 
+.setup-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
 .setup-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
   padding-top: 8px;
+  margin-top: 4px;
   border-top: 2px solid rgba(248, 250, 252, 0.12);
 }
 
@@ -2270,7 +2280,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  padding-left: max(32px, env(safe-area-inset-left));
+  padding: 8px 16px 8px max(16px, env(safe-area-inset-left));
   pointer-events: auto;
   background: linear-gradient(
     90deg,
@@ -2280,13 +2290,41 @@ kbd {
   );
 }
 
+@media (min-width: 960px) and (min-height: 680px) {
+  #race-results {
+    padding-left: max(32px, env(safe-area-inset-left));
+  }
+}
+
 .results-card {
-  width: min(500px, 92vw);
+  width: min(500px, calc(100vw - 24px));
+  max-height: calc(100dvh - 16px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   text-align: left;
 }
 
+.results-header,
+.results-footer {
+  flex-shrink: 0;
+}
+
+.results-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.results-footer {
+  padding-top: 10px;
+  margin-top: 6px;
+  border-top: 2px solid rgba(248, 250, 252, 0.12);
+}
+
 .results-sub {
-  margin-top: 10px;
+  margin-top: 8px;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -2294,9 +2332,9 @@ kbd {
 }
 
 .results-title {
-  margin: 4px 0 12px;
+  margin: 4px 0 10px;
   font-family: var(--font-display);
-  font-size: 32px;
+  font-size: 30px;
   letter-spacing: 0.04em;
   color: var(--gold);
   text-shadow: 3px 3px 0 #050811;
@@ -2305,7 +2343,7 @@ kbd {
 .results-countdown-pill {
   display: inline-flex;
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   padding: 6px 12px;
   background: rgba(251, 191, 36, 0.14);
   border: 2px solid var(--gold);
@@ -2319,7 +2357,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 18px;
+  margin-bottom: 4px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2520,21 +2558,21 @@ kbd {
 }
 
 .results-card.is-f1 {
-  width: min(880px, 94vw);
+  width: min(900px, calc(100vw - 24px));
 }
 
 .results-f1-wrap {
-  margin-bottom: 16px;
+  margin-bottom: 4px;
   font-variant-numeric: tabular-nums;
 }
 
 .f1-results-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 12px;
 }
 
-@media (max-width: 820px) {
+@media (max-width: 599px) {
   .f1-results-grid {
     grid-template-columns: 1fr;
   }
@@ -3064,4 +3102,663 @@ kbd {
   letter-spacing: 0.08em;
   color: var(--gold);
   text-shadow: 2px 2px 0 #050811;
+}
+
+/* ============================================================
+   TOUCH / DESKTOP ADAPTIVE HINTS & MULTI-TOUCH CONTROLS
+   ============================================================ */
+
+.hint-touch,
+.controls-touch {
+  display: none !important;
+}
+
+.is-touch-device .hint-desktop,
+.is-touch-device .controls-desktop {
+  display: none !important;
+}
+
+.is-touch-device .hint-touch {
+  display: inline !important;
+}
+
+.is-touch-device .controls-touch {
+  display: grid !important;
+}
+
+#touch-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-pause-btn {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(148px, calc(env(safe-area-inset-right) + 148px));
+  left: auto;
+  pointer-events: auto;
+  touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 44px;
+  background: var(--asphalt-panel);
+  border: 2px solid rgba(248, 250, 252, 0.35);
+  box-shadow: 3px 3px 0 #050811;
+  transform: skewX(-10deg);
+  color: var(--white);
+  cursor: pointer;
+}
+
+.touch-pause-btn > span {
+  display: inline-flex;
+  transform: skewX(10deg);
+}
+
+.touch-pause-btn:active {
+  border-color: var(--gold);
+  background: rgba(251, 191, 36, 0.2);
+}
+
+.touch-zone {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  display: flex;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.touch-zone-left {
+  left: max(14px, env(safe-area-inset-left));
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.touch-zone-right {
+  right: max(14px, env(safe-area-inset-right));
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.touch-right-top {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.touch-pad {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgba(248, 250, 252, 0.34);
+  background: rgba(11, 16, 27, 0.72);
+  box-shadow: 4px 4px 0 rgba(5, 8, 17, 0.9);
+  color: var(--white);
+  font-family: var(--font-display);
+  transform: skewX(-8deg);
+  transition: transform 0.06s ease, background 0.06s ease, border-color 0.06s ease;
+}
+
+.touch-pad > * {
+  transform: skewX(8deg);
+  pointer-events: none;
+}
+
+.touch-pad.is-pressed {
+  transform: skewX(-8deg) scale(0.94);
+  border-color: var(--gold);
+  background: rgba(251, 191, 36, 0.34);
+}
+
+.touch-steer-btn {
+  width: 78px;
+  height: 76px;
+}
+
+.touch-arrow {
+  font-size: 28px;
+  line-height: 1;
+}
+
+.touch-drift-btn {
+  width: 146px;
+  height: 66px;
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(14, 116, 144, 0.68);
+}
+
+.touch-drift-btn.is-pressed {
+  background: rgba(56, 189, 248, 0.55);
+  border-color: #ffffff;
+}
+
+.touch-drift-txt {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+}
+
+.touch-skill-btn {
+  flex-direction: column;
+  gap: 2px;
+  width: 78px;
+  height: 64px;
+  border-color: var(--touch-skill-accent, var(--gold));
+  background: rgba(18, 25, 42, 0.84);
+}
+
+.touch-skill-btn.is-ready {
+  box-shadow: 4px 4px 0 #050811, 0 0 14px rgba(0, 245, 255, 0.35);
+}
+
+.touch-skill-btn.is-locked {
+  opacity: 0.62;
+  border-color: rgba(148, 163, 184, 0.55);
+}
+
+.touch-skill-icon {
+  display: inline-flex;
+  color: var(--touch-skill-accent, var(--gold));
+}
+
+.touch-skill-label {
+  font-family: var(--font-num);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.touch-brake-btn {
+  width: 64px;
+  height: 52px;
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(127, 29, 29, 0.66);
+}
+
+.touch-brake-btn.is-pressed {
+  background: rgba(239, 68, 68, 0.7);
+}
+
+.touch-btn-txt {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+/* Touch HUD placement so thumbs never cover telemetry */
+.is-touch-device #skill-widget {
+  display: none !important;
+}
+
+.is-touch-device #bottom-left-hud {
+  bottom: max(100px, calc(env(safe-area-inset-bottom) + 98px));
+  left: max(14px, env(safe-area-inset-left));
+}
+
+.is-touch-device #race-minimap {
+  width: 96px;
+  height: 96px;
+}
+
+.is-touch-device #hud-speedo {
+  right: auto;
+  left: 50%;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  transform: translateX(-50%) scale(0.76);
+  transform-origin: bottom center;
+}
+
+/* ============================================================
+   POKI 16:9 EMBEDDED IFRAME & COMPACT VIEWPORT RESPONSIVENESS
+   (640x360, 836x470, 1031x580, 844x390, 390x844)
+   ============================================================ */
+
+@media (max-width: 900px), (max-height: 500px) {
+  .race-standings {
+    display: none;
+  }
+}
+
+@media (max-height: 560px) {
+  .title-rail {
+    width: min(370px, 52vw);
+    padding: max(12px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom))
+      max(18px, env(safe-area-inset-left));
+  }
+  .title-emblem {
+    padding: 9px 14px 10px 14px;
+  }
+  .emblem-word-top {
+    font-size: 26px;
+  }
+  .emblem-word-bot {
+    font-size: 30px;
+  }
+  .emblem-tag {
+    font-size: 10px;
+    margin-top: 3px;
+  }
+  .title-menu {
+    gap: 7px;
+    padding: 8px 0;
+  }
+  .arcade-rail-btn {
+    padding: 8px 14px;
+  }
+  .rail-label {
+    font-size: 16px;
+  }
+  .rail-hint {
+    font-size: 10px;
+  }
+  .version-badge,
+  .audio-unlock-pill {
+    padding: 3px 9px;
+    font-size: 10px;
+  }
+
+  .arcade-overlay-left {
+    padding: 8px 12px;
+  }
+  .arcade-sheet {
+    max-height: calc(100dvh - 16px);
+    padding: 10px 14px 12px;
+    overflow: hidden;
+  }
+  .sheet-header {
+    padding-bottom: 7px;
+    margin-bottom: 6px;
+  }
+  .sheet-title {
+    font-size: 18px;
+  }
+  .gp-track-grid {
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  .gp-track-card {
+    padding: 5px 8px;
+  }
+  .gp-track-sub {
+    display: none;
+  }
+  .gp-racer-grid {
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  .gp-racer-card {
+    padding: 5px 7px;
+  }
+  .gp-racer-desc {
+    display: none;
+  }
+  .champ-calendar-strip {
+    margin-bottom: 6px;
+  }
+  .champ-ruleset-grid {
+    margin-bottom: 6px;
+  }
+  .champ-rule-btn {
+    padding: 6px 9px;
+  }
+  .setup-section-label {
+    font-size: 10px;
+    margin: 2px 0 4px;
+  }
+  .setup-footer {
+    padding-top: 6px;
+  }
+
+  /* Compact HUD on 640x360 & 844x390 */
+  #hud-top-left {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+  }
+  .lap-timer-inner {
+    padding: 5px 12px 5px 10px;
+    gap: 10px;
+  }
+  .hud-lap-val,
+  .hud-time-val {
+    font-size: 20px;
+  }
+  #hud-top-right {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+  }
+  .position-badge {
+    padding: 5px 14px;
+  }
+  .position-val {
+    font-size: 32px;
+  }
+  .position-denom {
+    font-size: 14px;
+  }
+  #race-minimap {
+    width: 98px;
+    height: 98px;
+  }
+  .touch-pause-btn {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(118px, calc(env(safe-area-inset-right) + 118px));
+    width: 42px;
+    height: 38px;
+  }
+  .touch-steer-btn {
+    width: 64px;
+    height: 60px;
+  }
+  .touch-drift-btn {
+    width: 122px;
+    height: 54px;
+  }
+  .touch-skill-btn {
+    width: 66px;
+    height: 52px;
+  }
+  .touch-brake-btn {
+    width: 56px;
+    height: 44px;
+  }
+  .is-touch-device #bottom-left-hud {
+    bottom: 82px;
+  }
+  .is-touch-device #race-minimap {
+    width: 78px;
+    height: 78px;
+  }
+  .is-touch-device #hud-speedo {
+    transform: translateX(-50%) scale(0.64);
+  }
+}
+
+@media (max-height: 410px) {
+  .title-rail {
+    width: min(340px, 50vw);
+    padding: 8px 12px 8px 14px;
+  }
+  .title-emblem {
+    padding: 7px 12px 8px;
+  }
+  .emblem-word-top {
+    font-size: 22px;
+  }
+  .emblem-word-bot {
+    font-size: 25px;
+  }
+  .emblem-tag {
+    display: none;
+  }
+  .arcade-rail-btn {
+    padding: 6px 12px;
+  }
+  .rail-label {
+    font-size: 14px;
+  }
+  .rail-hint {
+    display: none;
+  }
+  .title-footer {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 520px) {
+  .touch-pause-btn {
+    right: max(108px, calc(env(safe-area-inset-right) + 108px));
+  }
+  .touch-steer-btn {
+    width: 64px;
+    height: 64px;
+  }
+  .touch-drift-btn {
+    width: 118px;
+    height: 56px;
+  }
+  .touch-skill-btn {
+    width: 64px;
+    height: 54px;
+  }
+  .touch-brake-btn {
+    width: 54px;
+    height: 46px;
+  }
+  .is-touch-device #hud-speedo {
+    display: none;
+  }
+}
+
+/* ============================================================
+   COMPACT RESULTS MODALS (640x360, 754x642, 836x470, 844x390)
+   ============================================================ */
+
+@media (max-height: 680px) {
+  .results-card {
+    padding: 10px 14px 12px;
+  }
+  .results-sub {
+    margin-top: 4px;
+    font-size: 10px;
+  }
+  .results-title {
+    font-size: 22px;
+    margin: 2px 0 6px;
+  }
+  .results-countdown-pill,
+  .results-guest-wait {
+    margin-bottom: 6px;
+    padding: 4px 10px;
+    font-size: 10px;
+  }
+  .f1-results-grid {
+    gap: 8px;
+  }
+  .f1-panel {
+    padding: 6px 8px;
+  }
+  .f1-panel-head {
+    margin-bottom: 4px;
+    padding-bottom: 3px;
+    font-size: 9px;
+  }
+  .f1-list,
+  .results-table {
+    gap: 3px;
+  }
+  .f1-row,
+  .result-row {
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 6px;
+  }
+  .f1-pos,
+  .result-rank {
+    width: 28px;
+    font-size: 13px;
+  }
+  .f1-time,
+  .result-time {
+    font-size: 12px;
+  }
+  .f1-total-pts {
+    font-size: 13px;
+    min-width: 26px;
+  }
+  .f1-wins,
+  .f1-delta,
+  .f1-stat {
+    min-width: 22px;
+    font-size: 10px;
+  }
+  .f1-gap {
+    min-width: 44px;
+    font-size: 9px;
+  }
+  .f1-podium-strip {
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .f1-podium-slot {
+    padding: 5px 8px;
+  }
+  .f1-podium-rank {
+    font-size: 15px;
+  }
+  .f1-podium-name {
+    font-size: 12px;
+  }
+  .f1-podium-pts {
+    font-size: 10px;
+  }
+  .f1-r-badge {
+    width: 16px;
+    height: 16px;
+    font-size: 9px;
+  }
+  .results-footer {
+    padding-top: 7px;
+    margin-top: 4px;
+  }
+  .results-actions {
+    gap: 8px;
+  }
+  .results-actions .gp-hero-btn,
+  .results-actions .gp-action-btn,
+  .setup-footer .gp-hero-btn {
+    padding: 7px 14px;
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 460px) {
+  .results-card {
+    padding: 8px 12px 9px;
+  }
+  .results-card .sheet-checker {
+    height: 12px;
+  }
+  .results-title {
+    font-size: 18px;
+    margin: 1px 0 4px;
+  }
+  .f1-row,
+  .result-row {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+  .f1-pos,
+  .result-rank {
+    font-size: 12px;
+    width: 24px;
+  }
+  .f1-podium-strip {
+    margin-bottom: 4px;
+  }
+  .f1-podium-slot {
+    padding: 4px 6px;
+  }
+  .results-footer {
+    padding-top: 5px;
+    margin-top: 3px;
+  }
+  .results-actions .gp-hero-btn,
+  .results-actions .gp-action-btn,
+  .setup-footer .gp-hero-btn {
+    padding: 5px 12px;
+    font-size: 11px;
+  }
+}
+
+/* ============================================================
+   MOBILE PORTRAIT -> ROTATE TO LANDSCAPE OVERLAY
+   ============================================================ */
+
+#rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 8, 17, 0.94);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.rotate-card {
+  position: relative;
+  width: min(360px, 90vw);
+  padding: 22px 24px 24px;
+  background: var(--asphalt-panel);
+  border: 2px solid var(--gold);
+  box-shadow: var(--hard-shadow-lg);
+  transform: skewX(-6deg);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.rotate-card > * {
+  transform: skewX(6deg);
+}
+
+.rotate-icon-wrap {
+  color: var(--white);
+  margin: 6px 0 2px;
+}
+
+.rotate-phone-body {
+  transform-origin: 40px 40px;
+  animation: rotate-phone-tilt 2.1s ease-in-out infinite;
+}
+
+.reduced-motion .rotate-phone-body {
+  animation: none;
+  transform: rotate(-90deg);
+}
+
+@keyframes rotate-phone-tilt {
+  0%,
+  20% {
+    transform: rotate(0deg);
+  }
+  55%,
+  80% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.rotate-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+  text-shadow: 2px 2px 0 #050811;
+}
+
+.rotate-sub {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--slate-text);
 }

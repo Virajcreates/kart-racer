@@ -42,7 +42,7 @@ export class DebugHud {
     this.root.innerHTML = `
       <div class="hud-header">
         <span>TELEMETRY DEBUG</span>
-        <span class="hud-hint">[F1] Hide</span>
+        <span class="hud-hint">Telemetry</span>
       </div>
       <div class="hud-row"><span>FPS</span><span id="hud-fps">--</span></div>
       <div class="hud-row"><span>Draw Calls</span><span id="hud-calls">--</span></div>

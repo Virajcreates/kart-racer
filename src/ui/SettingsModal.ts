@@ -61,7 +61,7 @@ export class SettingsModal implements GameScreen {
             <h2 class="sheet-title">SETTINGS</h2>
           </div>
           <button type="button" class="arcade-back-btn" id="settings-back-btn">
-            <span>${UI_ICONS.back} BACK <kbd>ESC</kbd></span>
+            <span>${UI_ICONS.back} BACK <kbd class="hint-desktop">ESC</kbd></span>
           </button>
         </header>
 
@@ -132,12 +132,18 @@ export class SettingsModal implements GameScreen {
 
           <section class="settings-group">
             <h3 class="settings-group-title">CONTROLS OVERVIEW</h3>
-            <div class="controls-mini-grid">
+            <div class="controls-mini-grid controls-desktop">
               <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>ARROWS</kbd> &mdash; Drive &amp; Steer</div>
               <div><kbd>SPACE</kbd> / <kbd>RB</kbd> &mdash; Hop &amp; 3-Tier Drift</div>
               <div><kbd>SHIFT</kbd> / <kbd>E</kbd> / <kbd>X</kbd> &mdash; Character Skill</div>
               <div><kbd>ESC</kbd> / <kbd>P</kbd> / <kbd>START</kbd> &mdash; Pause Menu</div>
-              <div><kbd>M</kbd> &mdash; Quick Mute &bull; <kbd>R</kbd> &mdash; Quick Restart &bull; <kbd>F1</kbd> &mdash; Telemetry</div>
+              <div><kbd>M</kbd> &mdash; Quick Mute &bull; <kbd>R</kbd> &mdash; Quick Restart</div>
+            </div>
+            <div class="controls-mini-grid controls-touch">
+              <div><strong>Auto-Gas</strong> &mdash; Tap Brake Pad to slow or reverse</div>
+              <div><strong>◀ / ▶ Pads</strong> &mdash; Multi-touch steering</div>
+              <div><strong>DRIFT Pad</strong> &mdash; Hold to charge 3-Tier Mini-Turbo</div>
+              <div><strong>SKILL Pad</strong> &mdash; Tap to trigger racer ability</div>
             </div>
           </section>
         </div>

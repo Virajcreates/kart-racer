@@ -4,18 +4,18 @@ import { AudioEngine } from './audio/AudioEngine.ts';
 import {
   ALL_CHARACTERS,
   buildSoloLineup,
-  characterIdFromRacerId,
-  COUNTDOWN_DURATION,
   DEFAULT_LINEUP,
-  MAX_RACERS,
-  normalizeLineup,
   RACER_ROSTER,
   type CharacterId,
   type LineupTuple,
 } from './config/raceConfig.ts';
 import { SettingsStore } from './config/settings.ts';
-import { getSkillStartLockRemaining } from './config/skills.ts';
-import { TRACKS_BY_ID, type TrackId } from './config/tracks.ts';
+import {
+  getSkillStartLockRemaining,
+  RACE_START_SKILL_LOCK_SECONDS,
+  SKILL_BY_RACER_ID,
+} from './config/skills.ts';
+import type { TrackId } from './config/tracks.ts';
 import {
   DEFAULT_VEHICLE_TUNING,
   MAX_SIM_SUBSTEPS,
@@ -23,26 +23,14 @@ import {
 } from './config/vehicleTuning.ts';
 import { InputSampler } from './input/InputSampler.ts';
 import {
-  buildTournamentRosterFromSeats,
-  canAcceptUserInMatch,
-  reconcileHostLobbySeats,
-  type LobbyClaimOverride,
-} from './net/LobbyRoster.ts';
-import {
-  applyHitEventToKart,
-  NetSync,
-  reassignDisconnectedSlotToBot,
-  serializeKartPose,
-} from './net/NetSync.ts';
-import type {
-  LobbyClaimMsg,
-  MatchMode,
-  MatchState,
-  RoundReadyMsg,
-  WireBlink,
-  WorldSnapMsg,
-} from './net/Protocol.ts';
-import { generateShortRoomCode, RoomManager } from './net/RoomManager.ts';
+  gameplayStart,
+  gameplayStop,
+  initPoki,
+  isPokiAdPlaying,
+  isTouchCapableDevice,
+  notifyLoadingFinished,
+  runCommercialBreak,
+} from './platform/poki.ts';
 import { ChaseCamera } from './render/ChaseCamera.ts';
 import { getKartAssetKey, KartLoader } from './render/KartLoader.ts';
 import { createPlaceholderKart, type KartView } from './render/KartMesh.ts';
@@ -64,31 +52,22 @@ import {
   rightFromYaw,
   type BoostColorTier,
   type DriftTier,
-  type KartPose,
 } from './sim/KartSim.ts';
 import {
-  applyRemoteKartSnapshot,
-  configureOnlineSlots,
   consumeSkillEvents,
   createRaceState,
   getPlayerEntry,
-  handOffSlotToBot,
   resetRace,
   stepRace,
-  updateRankings,
 } from './sim/RaceSim.ts';
-import { tryActivateSkill, type SkillEvent } from './sim/SkillSystem.ts';
+import type { SkillEvent } from './sim/SkillSystem.ts';
 import {
   advanceToNextRound,
-  applyTournamentSnapshot,
   createTournamentState,
   getCurrentTournamentTrack,
   getNextRoundGridOrder,
-  getNextRoundGridSlotOrder,
   isTournamentComplete,
-  markTournamentSeatDisconnected,
   recordRoundResult,
-  serializeTournamentSnapshot,
   type TournamentRuleset,
   type TournamentState,
 } from './sim/TournamentSim.ts';
@@ -96,12 +75,14 @@ import { createTrack } from './sim/TrackMath.ts';
 import { CharacterSelect } from './ui/CharacterSelect.ts';
 import { DebugHud } from './ui/DebugHud.ts';
 import { HowToPlayModal } from './ui/HowToPlayModal.ts';
-import { LobbyUI } from './ui/LobbyUI.ts';
+import { getSkillIconSvg } from './ui/icons.ts';
 import { PauseMenu } from './ui/PauseMenu.ts';
 import { RaceHud } from './ui/RaceHud.ts';
+import { RotateOverlay } from './ui/RotateOverlay.ts';
 import { ScreenManager, type GameScreen } from './ui/ScreenManager.ts';
 import { SettingsModal } from './ui/SettingsModal.ts';
 import { TitleScreen } from './ui/TitleScreen.ts';
+import { TouchControls } from './ui/TouchControls.ts';
 import { TournamentSetup } from './ui/TournamentSetup.ts';
 
 const appRoot = document.querySelector<HTMLDivElement>('#app');
@@ -112,11 +93,14 @@ if (!appRoot) {
 const settingsStore = new SettingsStore();
 const initialSettings = settingsStore.get();
 
+let touchModeActive = isTouchCapableDevice();
+appRoot.classList.toggle('is-touch-device', touchModeActive);
+
 let track = createTrack('sunset_circuit');
 const raceState = createRaceState(track, 0, ALL_CHARACTERS);
 
 const propLoader = new PropLoader();
-void propLoader.preloadAll();
+const propPreloadPromise = propLoader.preloadAll();
 
 const sceneManager = new SceneManager({ container: appRoot });
 let builtTrack: BuiltTrack = buildTrackScene(track, propLoader);
@@ -131,6 +115,7 @@ sceneManager.scene.add(particlePool.mesh);
 
 const kartLoader = new KartLoader();
 const kartViews = new Map<string, KartView>();
+const kartPreloadPromises: Promise<void>[] = [];
 for (const profile of RACER_ROSTER) {
   const view = createPlaceholderKart(profile.colorHex);
   view.group.name = `kart-${profile.name.toLowerCase()}`;
@@ -138,13 +123,14 @@ for (const profile of RACER_ROSTER) {
   kartViews.set(profile.id, view);
 
   const assetKey = getKartAssetKey(profile.id);
-  void kartLoader.loadOne(assetKey).then((loaded) => {
+  const p = kartLoader.loadOne(assetKey).then((loaded) => {
     if (!loaded) return;
     const nodes = kartLoader.cloneKartModel(assetKey);
     if (nodes) {
       view.attachModel(nodes);
     }
   });
+  kartPreloadPromises.push(p);
 }
 
 function syncActiveKartViewVisibility(): void {
@@ -171,40 +157,14 @@ const chaseCamera = new ChaseCamera(sceneManager.camera);
 chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
 const menuCamera = new MenuCamera(sceneManager.camera);
 
-const roomManager = new RoomManager();
-const netSync = new NetSync();
-
 let simAccumulator = 0;
-let activeRaceSeq = -1;
-let worldSnapSeq = 0;
-let hitEventSeq = 0;
-let skillReqSeq = 0;
-let lobbyClaimSeq = 0;
-let blinkNetSeq = 0;
-let guestSkillWasPressed = false;
-let matchStartedInOnline = false;
 let chaosState: ChaosShowcaseState | null = null;
 let chaosVisitCount = 0;
-let showcaseSlot = 0;
 let selectedSoloCharacter: CharacterId = 'apex';
 let activeTournament: TournamentState | null = null;
 let championshipFanfarePlayed = false;
-let onlineMatchMode: MatchMode = 'single';
-let onlineTournamentRuleset: TournamentRuleset = 'skills';
-let isOnlineRoundLoading = false;
-let roundLoadingTimerId = 0;
-let loadingRoundIndex = -1;
-let loadingRaceSeq = -1;
-const pendingRoundReadyUsers = new Set<string>();
-let activeHostUserId: string | null = null;
 let syncingAudioSettings = false;
 let lastKnownMuted = initialSettings.muted;
-
-interface TimedNetBlink extends WireBlink {
-  ttl: number;
-}
-const recentHostBlinks: TimedNetBlink[] = [];
-const seenGuestBlinkIds = new Set<number>();
 
 // Audio/particle edge-trigger trackers for the local player
 let prevCountdownCeil = -1;
@@ -221,7 +181,12 @@ let particleEmitAccum = 0;
 const prevRacerDriftTiers: DriftTier[] = [0, 0, 0, 0, 0];
 const prevRacerBoostTiers: BoostColorTier[] = ['none', 'none', 'none', 'none', 'none'];
 
-const urlRoomId = new URLSearchParams(window.location.search).get('room') ?? '';
+const OFFLINE_NET_STATS = {
+  role: 'offline' as const,
+  peerCount: 0,
+  txPerSec: 0,
+  rxPerSec: 0,
+};
 
 function resetAudioTrackers(): void {
   prevCountdownCeil = -1;
@@ -243,15 +208,11 @@ function switchActiveTrack(nextTrackId: TrackId): void {
   if (track.id === nextTrackId) return;
   sceneManager.scene.remove(builtTrack.group);
   builtTrack.dispose();
-
   track = createTrack(nextTrackId);
   builtTrack = buildTrackScene(track, propLoader);
-  builtTrack.setEnergyPadsVisible(raceState.skillsEnabled);
   sceneManager.scene.add(builtTrack.group);
   sceneManager.applyEnvironmentTheme(track.id);
   raceHud.setTrack(track);
-
-  skillViews.clearTransientVfx();
   resetRace(raceState, undefined, track);
   syncActiveKartViewVisibility();
   chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
@@ -281,12 +242,11 @@ function enterGridShowcase(slotOrChar: number | CharacterId, explicitLineup?: Li
   if (typeof slotOrChar === 'string') {
     const lineup = explicitLineup ?? buildSoloLineup(slotOrChar);
     const slot = Math.max(0, lineup.indexOf(slotOrChar));
-    showcaseSlot = slot;
     resetRace(raceState, slot, track, lineup);
   } else {
     const lineup = explicitLineup ?? DEFAULT_LINEUP;
-    showcaseSlot = Math.max(0, Math.min(lineup.length - 1, slotOrChar));
-    resetRace(raceState, showcaseSlot, track, lineup);
+    const slot = Math.max(0, Math.min(lineup.length - 1, slotOrChar));
+    resetRace(raceState, slot, track, lineup);
   }
   builtTrack.setEnergyPadsVisible(true);
   syncActiveKartViewVisibility();
@@ -310,7 +270,6 @@ function launchCurrentTournamentRound(): void {
   });
   builtTrack.setEnergyPadsVisible(skillsOn);
   syncActiveKartViewVisibility();
-  netSync.reset();
   raceHud.reset();
   resetAudioTrackers();
   championshipFanfarePlayed = false;
@@ -330,30 +289,52 @@ function startNewChampionship(
   launchCurrentTournamentRound();
 }
 
-function clearOnlineRoundLoading(): void {
-  window.clearTimeout(roundLoadingTimerId);
-  roundLoadingTimerId = 0;
-  pendingRoundReadyUsers.clear();
-  isOnlineRoundLoading = false;
-  loadingRoundIndex = -1;
-  loadingRaceSeq = -1;
-  raceHud.setRoundLoading(false);
+async function triggerCommercialBreakSafe(): Promise<void> {
+  inputSampler.consumeResetPressed();
+  touchControls.clearAll();
+  audioEngine.silenceContinuous();
+  await runCommercialBreak(
+    () => {
+      audioEngine.setExternalSuspend('ad', true);
+    },
+    () => {
+      audioEngine.setExternalSuspend('ad', false);
+    },
+  );
 }
 
-function handleTournamentNextRoundAction(): void {
-  const netRole = roomManager.getRole();
-  if (netRole === 'host') {
-    void handleHostOnlineNextRoundAction();
-    return;
+async function replayCurrentRaceWithBreak(): Promise<void> {
+  if (isPokiAdPlaying()) return;
+  gameplayStop();
+  await triggerCommercialBreakSafe();
+  if (activeTournament) {
+    launchCurrentTournamentRound();
+  } else {
+    restartSoloRace();
   }
-  if (!activeTournament) return;
+}
+
+async function resumeFromPauseWithBreak(): Promise<void> {
+  if (isPokiAdPlaying()) return;
+  if (screenManager.current() !== 'PAUSE') return;
+  await triggerCommercialBreakSafe();
+  if (screenManager.current() === 'PAUSE') {
+    screenManager.pop();
+  }
+}
+
+async function handleTournamentNextRoundAction(): Promise<void> {
+  if (!activeTournament || isPokiAdPlaying()) return;
   if (!activeTournament.roundRecorded) {
     recordRoundResult(activeTournament, raceState);
   }
   if (advanceToNextRound(activeTournament)) {
+    gameplayStop();
+    await triggerCommercialBreakSafe();
     audioEngine.playUiConfirm();
     launchCurrentTournamentRound();
   } else {
+    gameplayStop();
     audioEngine.playUiConfirm();
     if (!championshipFanfarePlayed) {
       championshipFanfarePlayed = true;
@@ -365,11 +346,11 @@ function handleTournamentNextRoundAction(): void {
 }
 
 function openTournamentSetupScreen(): void {
+  gameplayStop();
   activeTournament = null;
   championshipFanfarePlayed = false;
   switchActiveTrack('sunset_circuit');
   enterGridShowcase(tournamentSetup.getSelectedCharacter());
-  netSync.reset();
   raceHud.reset();
   screenManager.resetTo('TITLE');
   screenManager.push('TOURNAMENT_SETUP');
@@ -379,41 +360,22 @@ const raceHud = new RaceHud(
   appRoot,
   track,
   () => {
-    const role = roomManager.getRole();
-    if (role === 'offline') {
-      if (activeTournament) {
-        launchCurrentTournamentRound();
-      } else {
-        restartSoloRace();
-      }
-    } else if (role === 'host') {
-      void startOnlineRaceFromHost();
-    }
+    void replayCurrentRaceWithBreak();
   },
   () => {
-    const role = roomManager.getRole();
-    if (role === 'offline') {
-      openSoloCharSelect();
-    } else if (role === 'host') {
-      void returnHostToLobby();
-    } else {
-      void leaveOnlineToMenu();
-    }
+    openSoloCharSelect();
   },
   () => {
     exitSoloToTitle();
   },
   () => {
-    handleTournamentNextRoundAction();
+    void handleTournamentNextRoundAction();
   },
   () => {
-    if (roomManager.getRole() === 'host') {
-      void returnHostToLobby('tournament');
-    } else {
-      openTournamentSetupScreen();
-    }
+    openTournamentSetupScreen();
   },
 );
+raceHud.setTouchMode(touchModeActive);
 
 const racingScreen: GameScreen = {
   id: 'RACING',
@@ -432,17 +394,30 @@ const racingScreen: GameScreen = {
 const resultsScreen: GameScreen = {
   id: 'RESULTS',
   onEnter: () => {
+    gameplayStop();
     raceHud.setHudVisible(true);
   },
   onExit: () => {
     // RaceHud hides results overlay automatically when race resets
   },
-  handleNavAction: (action) => raceHud.handleResultsNavAction(action),
+  handleNavAction: (action) => {
+    if (isPokiAdPlaying()) return true;
+    return raceHud.handleResultsNavAction(action);
+  },
 };
+
+let rotateLocked = false;
+let landscapeLockAttempted = false;
 
 const screenManager = new ScreenManager((top) => {
   const showHud = screenManager.has('RACING');
   raceHud.setHudVisible(showHud);
+
+  if (top === 'RACING' && !rotateLocked && !isPokiAdPlaying()) {
+    gameplayStart();
+  } else {
+    gameplayStop();
+  }
 
   const isChaosScreen =
     top === 'TITLE' ||
@@ -452,17 +427,31 @@ const screenManager = new ScreenManager((top) => {
   if (isChaosScreen && !chaosState) {
     enterChaosAttractMode();
   } else if (
-    (top === 'SOLO_SETUP' || top === 'TOURNAMENT_SETUP' || top === 'ONLINE_LOBBY') &&
+    (top === 'SOLO_SETUP' || top === 'TOURNAMENT_SETUP') &&
     chaosState
   ) {
     if (top === 'SOLO_SETUP') {
       enterGridShowcase(charSelect.getSelectedCharacter());
-    } else if (top === 'TOURNAMENT_SETUP') {
-      enterGridShowcase(tournamentSetup.getSelectedCharacter());
     } else {
-      enterGridShowcase(showcaseSlot);
+      enterGridShowcase(tournamentSetup.getSelectedCharacter());
     }
   }
+});
+
+function requestPauseFromInput(): void {
+  if (isPokiAdPlaying() || rotateLocked) return;
+  if (screenManager.current() !== 'RACING') return;
+  if (raceState.phase === 'finished') return;
+  gameplayStop();
+  touchControls.clearAll();
+  pauseMenu.setNetRole('offline', activeTournament !== null);
+  audioEngine.playUiToggle();
+  audioEngine.silenceContinuous();
+  screenManager.push('PAUSE');
+}
+
+const touchControls = new TouchControls(appRoot, () => {
+  requestPauseFromInput();
 });
 
 const titleScreen = new TitleScreen(appRoot, audioEngine, {
@@ -476,12 +465,6 @@ const titleScreen = new TitleScreen(appRoot, audioEngine, {
     switchActiveTrack('sunset_circuit');
     enterGridShowcase(tournamentSetup.getSelectedCharacter());
     screenManager.push('TOURNAMENT_SETUP');
-  },
-  onMultiplayer: () => {
-    activeTournament = null;
-    enterGridShowcase(0, DEFAULT_LINEUP);
-    lobbyUI.showMenu();
-    screenManager.push('ONLINE_LOBBY');
   },
   onHowToPlay: () => {
     screenManager.push('HOW_TO_PLAY');
@@ -501,6 +484,7 @@ const tournamentSetup = new TournamentSetup(
       enterGridShowcase(characterId);
     },
     onStartChampionship: (characterId, ruleset) => {
+      tryLockLandscapeOrientation();
       startNewChampionship(characterId, ruleset);
     },
     onBack: () => {
@@ -519,10 +503,10 @@ const settingsModal = new SettingsModal(appRoot, settingsStore, audioEngine, () 
 
 const pauseMenu = new PauseMenu(appRoot, audioEngine, {
   onResume: () => {
-    screenManager.pop();
+    void resumeFromPauseWithBreak();
   },
   onRestartSolo: () => {
-    restartSoloRace();
+    void replayCurrentRaceWithBreak();
   },
   onOpenSettings: () => {
     screenManager.push('SETTINGS');
@@ -534,7 +518,7 @@ const pauseMenu = new PauseMenu(appRoot, audioEngine, {
     exitSoloToTitle();
   },
   onLeaveOnlineRoom: () => {
-    void leaveOnlineToMenu();
+    exitSoloToTitle();
   },
 });
 
@@ -552,6 +536,7 @@ const charSelect = new CharacterSelect(
       enterGridShowcase(characterId);
     },
     onStart: (selectedChar, selectedTrackId) => {
+      tryLockLandscapeOrientation();
       selectedSoloCharacter = selectedChar;
       switchActiveTrack(selectedTrackId);
       restartSoloRace(selectedChar);
@@ -562,105 +547,58 @@ const charSelect = new CharacterSelect(
   },
 );
 
-const lobbyUI = new LobbyUI(
-  appRoot,
-  urlRoomId,
-  audioEngine,
-  settingsStore,
-  {
-    onBackToTitle: () => {
-      screenManager.pop();
-    },
-    onCreateRoom: async (playerName) => {
-      const code = generateShortRoomCode();
-      const startChar = selectedSoloCharacter;
-      onlineMatchMode = 'single';
-      onlineTournamentRuleset = 'skills';
-      activeTournament = null;
-      clearOnlineRoundLoading();
-      const self = await roomManager.createHostRoom(code, playerName, 0, startChar);
-      activeHostUserId = self.userId;
-      showcaseSlot = 0;
-      lobbyUI.showRoom('host', self.roomId, roomManager.getInviteUrl());
-      reconcileHostLobbyMatch();
-    },
-    onJoinRoom: async (roomId, playerName) => {
-      const guestChar: CharacterId = selectedSoloCharacter === 'apex' ? 'nova' : selectedSoloCharacter;
-      activeTournament = null;
-      activeHostUserId = null;
-      clearOnlineRoundLoading();
-      const self = await roomManager.joinGuestRoom(roomId, playerName, 1, guestChar);
-      if (roomManager.getRole() !== 'guest') return;
-      const currentMatch = roomManager.getMatchState();
-      if (!canAcceptUserInMatch(currentMatch, self.userId)) {
-        await rejectLateJoinToLobby('Championship already in progress — cannot join mid-season.');
-        return;
-      }
-      showcaseSlot = 1;
-      lobbyUI.showRoom('guest', self.roomId, roomManager.getInviteUrl());
-      lobbyUI.renderRoomLobby(
-        currentMatch,
-        roomManager.getPlayers(),
-        self.userId,
-        'guest',
-      );
-    },
-    onSelectMatchMode: (mode) => {
-      if (roomManager.getRole() !== 'host') return;
-      onlineMatchMode = mode;
-      if (mode === 'tournament' && track.id !== 'sunset_circuit') {
-        switchActiveTrack('sunset_circuit');
-      }
-      reconcileHostLobbyMatch();
-    },
-    onSelectTournamentRuleset: (ruleset) => {
-      if (roomManager.getRole() !== 'host') return;
-      onlineTournamentRuleset = ruleset;
-      reconcileHostLobbyMatch();
-    },
-    onSelectTrack: (trackId) => {
-      if (roomManager.getRole() !== 'host') return;
-      switchActiveTrack(trackId);
-      reconcileHostLobbyMatch();
-    },
-    onSelectCharacter: (characterId) => {
-      void updateLocalLobbyCharacter(characterId);
-    },
-    onToggleReady: () => {
-      void toggleGuestReady();
-    },
-    onStartOnlineRace: () => {
-      if (roomManager.getRole() === 'host') {
-        void startOnlineRaceFromHost();
-      }
-    },
-    onLeaveRoom: () => {
-      void leaveOnlineToMenu();
-    },
-  },
-);
-
 screenManager.register(titleScreen);
 screenManager.register(howToPlayModal);
 screenManager.register(settingsModal);
 screenManager.register(pauseMenu);
 screenManager.register(charSelect);
 screenManager.register(tournamentSetup);
-screenManager.register(lobbyUI);
 screenManager.register(racingScreen);
 screenManager.register(resultsScreen);
 
 screenManager.setPauseHandler(() => {
-  if (raceState.phase === 'finished') return;
-  pauseMenu.setNetRole(roomManager.getRole(), activeTournament !== null);
-  audioEngine.playUiToggle();
-  if (roomManager.getRole() === 'offline') {
-    audioEngine.silenceContinuous();
-  }
-  screenManager.push('PAUSE');
+  requestPauseFromInput();
 });
 
 const debugHud = new DebugHud(appRoot);
+const rotateOverlay = new RotateOverlay(appRoot);
+
+function tryLockLandscapeOrientation(): void {
+  if (landscapeLockAttempted || !touchModeActive) return;
+  landscapeLockAttempted = true;
+  try {
+    const orient = screen?.orientation as { lock?: (o: string) => Promise<void> } | undefined;
+    if (orient && typeof orient.lock === 'function') {
+      void orient.lock('landscape').catch(() => {});
+    }
+  } catch {
+    // Ignore on browsers where orientation.lock is unsupported (e.g. iOS Safari)
+  }
+}
+
+function syncRotateLockState(): void {
+  const isTouch = isTouchCapableDevice() || touchModeActive;
+  const shouldLock = isTouch && window.innerHeight > window.innerWidth;
+  if (shouldLock === rotateLocked) return;
+  rotateLocked = shouldLock;
+  rotateOverlay.setVisible(rotateLocked);
+  audioEngine.setExternalSuspend('rotate', rotateLocked);
+  if (rotateLocked) {
+    touchControls.clearAll();
+    if (screenManager.current() === 'RACING' && raceState.phase !== 'finished') {
+      gameplayStop();
+    }
+  } else if (
+    screenManager.current() === 'RACING' &&
+    raceState.phase !== 'finished' &&
+    !isPokiAdPlaying()
+  ) {
+    gameplayStart();
+  }
+}
+syncRotateLockState();
+window.addEventListener('resize', syncRotateLockState);
+window.addEventListener('orientationchange', syncRotateLockState);
 
 // Live-wire SettingsStore -> Audio, Camera, Renderer, HUD
 settingsStore.subscribe((s) => {
@@ -696,730 +634,127 @@ audioEngine.subscribe((a) => {
   }
 });
 
-function countHumansInMatch(match: MatchState | null): number {
-  if (!match) return 1;
-  return match.slots.filter((s) => !s.isBot).length;
-}
+// Prevent parent Poki iframe scroll on Arrow keys, Space, or Wheel
+window.addEventListener(
+  'keydown',
+  (e: KeyboardEvent) => {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
+    if (
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+  },
+  { passive: false },
+);
 
-function extractLineupFromMatch(match: MatchState | null): LineupTuple {
-  if (!match) return DEFAULT_LINEUP;
-  if (match.lineup && match.lineup.length === MAX_RACERS) {
-    return normalizeLineup(match.lineup, DEFAULT_LINEUP, MAX_RACERS);
-  }
-  const fromSlots = match.slots.map(
-    (s) => s.characterId ?? characterIdFromRacerId(s.racerId),
-  );
-  return normalizeLineup(fromSlots, DEFAULT_LINEUP, MAX_RACERS);
-}
+window.addEventListener(
+  'wheel',
+  (e: WheelEvent) => {
+    e.preventDefault();
+  },
+  { passive: false },
+);
 
-function reconcileHostLobbyMatch(claimOverride?: LobbyClaimOverride): void {
-  if (roomManager.getRole() !== 'host') return;
-  const current = roomManager.getMatchState();
-  const players = roomManager.getPlayers();
-  const self = roomManager.getSelfInfo();
-  if (!self) return;
+// Auto-activate Touch Controls if a real touch tap occurs (hybrid/tablet support)
+window.addEventListener(
+  'pointerdown',
+  (e: PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      if (!touchModeActive) {
+        touchModeActive = true;
+        appRoot.classList.add('is-touch-device');
+        raceHud.setTouchMode(true);
+        syncRotateLockState();
+      }
+      tryLockLandscapeOrientation();
+    }
+  },
+  { passive: true },
+);
 
-  if (current && current.phase !== 'lobby') {
-    lobbyUI.renderRoomLobby(current, players, self.userId, 'host');
-    return;
-  }
-
-  const { seats, slots, lineup } = reconcileHostLobbySeats({
-    players,
-    hostUserId: self.userId,
-    prevSeats: current?.seats,
-    prevSlots: current?.slots,
-    claimOverride,
-  });
-  const hostSlot = Math.max(
-    0,
-    seats.findIndex((s) => s.userId === self.userId),
-  );
-  if (screenManager.current() === 'ONLINE_LOBBY') {
-    enterGridShowcase(hostSlot, lineup);
-  }
-  const nextMatch: MatchState = {
-    phase: 'lobby',
-    matchMode: onlineMatchMode,
-    tournamentRuleset: onlineTournamentRuleset,
-    hostUserId: self.userId,
-    trackId: onlineMatchMode === 'tournament' ? 'sunset_circuit' : track.id,
-    lineup,
-    gridOrderSlots: [0, 1, 2, 3],
-    countdownTimer: 3.0,
-    goBannerTimer: 0,
-    raceElapsed: 0,
-    finishCountdown: null,
-    lobbyVersion: (current?.lobbyVersion ?? 0) + 1,
-    raceSeq: current?.raceSeq ?? 0,
-    roundLoading: false,
-    loadingRoundIndex: 0,
-    tournament: null,
-    seats,
-    slots,
-    standings: current?.standings ?? [],
-  };
-  void roomManager.setMatchState(nextMatch);
-  lobbyUI.renderRoomLobby(nextMatch, players, self.userId, 'host');
-}
-
-async function updateLocalLobbyCharacter(desiredChar: CharacterId): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self) return;
-  const players = roomManager.getPlayers();
-  const match = roomManager.getMatchState();
-  const takenByOther = match?.seats
-    ? match.seats.some(
-      (s) =>
-        s.connected &&
-        s.userId &&
-        s.userId !== self.userId &&
-        s.characterId === desiredChar,
-    )
-    : match?.slots.some(
-      (s) =>
-        !s.isBot &&
-        s.userId &&
-        s.userId !== self.userId &&
-        (s.characterId ?? characterIdFromRacerId(s.racerId)) === desiredChar,
-    );
-  if (takenByOther) return;
-
-  const current = players[self.userId] ?? {
-    userId: self.userId,
-    name: lobbyUI.getPlayerName(),
-    slot: 0,
-    characterId: desiredChar,
-    ready: true,
-  };
-
-  if (roomManager.getRole() === 'host') {
-    reconcileHostLobbyMatch({
-      userId: self.userId,
-      characterId: desiredChar,
-      name: current.name,
-    });
-  } else {
-    roomManager.sendLobbyClaim({
-      characterId: desiredChar,
-      name: current.name,
-      seq: ++lobbyClaimSeq,
-    });
-  }
-
-  await roomManager.setLocalPlayerProfile({
-    ...current,
-    characterId: desiredChar,
-  });
-}
-
-async function toggleGuestReady(): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self) return;
-  const current = roomManager.getPlayers()[self.userId];
-  if (!current) return;
-  await roomManager.setLocalPlayerProfile({
-    ...current,
-    ready: !current.ready,
-  });
-}
-
-async function finishHostRoundLoading(
-  expectedRaceSeq: number,
-  expectedRoundIndex: number,
-): Promise<void> {
-  if (
-    !isOnlineRoundLoading ||
-    roomManager.getRole() !== 'host' ||
-    activeRaceSeq !== expectedRaceSeq ||
-    loadingRoundIndex !== expectedRoundIndex
-  ) {
-    return;
-  }
-  clearOnlineRoundLoading();
-  raceState.countdownTimer = COUNTDOWN_DURATION;
-  raceState.phase = 'countdown';
-  const current = roomManager.getMatchState();
-  if (!current) return;
-  await roomManager.setMatchState({
-    ...current,
-    phase: 'countdown',
-    countdownTimer: COUNTDOWN_DURATION,
-    roundLoading: false,
-  });
-}
-
-async function launchOnlineChampionshipRoundFromHost(
-  seats: MatchState['seats'],
-  slots: MatchState['slots'],
-  lineup: LineupTuple,
-  hostSlot: number,
-): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self || roomManager.getRole() !== 'host' || !activeTournament || !seats) return;
-
-  const current = roomManager.getMatchState();
-  const roundSpec = getCurrentTournamentTrack(activeTournament);
-  const gridOrderSlots =
-    activeTournament.currentRoundIndex === 0
-      ? [0, 1, 2, 3]
-      : getNextRoundGridSlotOrder(activeTournament);
-  const skillsOn = activeTournament.ruleset === 'skills';
-
-  chaosState = null;
-  skillViews.clearTransientVfx();
-  recentHostBlinks.length = 0;
-  clearOnlineRoundLoading();
-
-  switchActiveTrack(roundSpec.trackId);
-  resetRace(raceState, hostSlot, track, lineup, {
-    skillsEnabled: skillsOn,
-    gridOrderSlots,
-  });
-  builtTrack.setEnergyPadsVisible(skillsOn);
-  syncActiveKartViewVisibility();
-  configureOnlineSlots(
-    raceState,
-    slots.map((s) => ({
-      slot: s.slot,
-      characterId: s.characterId,
-      isBot: s.isBot,
-      isRemoteHuman: !s.isBot && s.slot !== hostSlot,
-      userId: s.userId,
-      displayName: s.displayName,
-    })),
-    hostSlot,
-  );
-  netSync.reset();
-  raceHud.reset();
-  resetAudioTrackers();
-  championshipFanfarePlayed = false;
-  raceHud.setNetworkStatus('host', slots.filter((s) => !s.isBot).length, true);
-  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
-  simAccumulator = 0;
-  matchStartedInOnline = true;
-  pauseMenu.setNetRole('host', true);
-  screenManager.resetTo('RACING');
-
-  const connectedUsers = new Set(roomManager.getConnectedUserIds());
-  pendingRoundReadyUsers.clear();
-  for (const s of slots) {
-    if (!s.isBot && s.userId && s.userId !== self.userId && connectedUsers.has(s.userId)) {
-      pendingRoundReadyUsers.add(s.userId);
+// Mute/suspend audio when tab hides & safely pause active racing
+document.addEventListener('visibilitychange', () => {
+  audioEngine.setExternalSuspend('hidden', document.hidden);
+  if (document.hidden) {
+    touchControls.clearAll();
+    if (screenManager.current() === 'RACING' && raceState.phase !== 'finished') {
+      requestPauseFromInput();
     }
   }
+});
 
-  const nextRaceSeq = (current?.raceSeq ?? 0) + 1;
-  activeRaceSeq = nextRaceSeq;
-  isOnlineRoundLoading = pendingRoundReadyUsers.size > 0;
-  if (isOnlineRoundLoading) {
-    loadingRoundIndex = roundSpec.roundIndex;
-    loadingRaceSeq = nextRaceSeq;
-    const trackName = TRACKS_BY_ID[roundSpec.trackId]?.name ?? roundSpec.gpName;
-    raceHud.setRoundLoading(true, roundSpec.roundNumber, trackName);
-    roundLoadingTimerId = window.setTimeout(() => {
-      void finishHostRoundLoading(nextRaceSeq, roundSpec.roundIndex);
-    }, 6000);
-  } else {
-    raceHud.setRoundLoading(false);
-  }
+window.addEventListener('blur', () => {
+  touchControls.clearAll();
+});
 
-  const nextMatch: MatchState = {
-    phase: 'countdown',
-    matchMode: 'tournament',
-    tournamentRuleset: activeTournament.ruleset,
-    hostUserId: self.userId,
-    trackId: roundSpec.trackId,
-    lineup,
-    gridOrderSlots,
-    countdownTimer: raceState.countdownTimer,
-    goBannerTimer: 0,
-    raceElapsed: 0,
-    finishCountdown: null,
-    lobbyVersion: current?.lobbyVersion ?? 1,
-    raceSeq: nextRaceSeq,
-    roundLoading: isOnlineRoundLoading,
-    loadingRoundIndex: roundSpec.roundIndex,
-    tournament: serializeTournamentSnapshot(activeTournament),
-    seats,
-    slots,
-    standings: raceState.racers.map((r, idx) => ({
-      slot: idx,
-      racerId: r.profile.id,
-      rank: r.rank,
-      completedLaps: r.completedLaps,
-      currentLap: r.currentLap,
-      finished: r.finished,
-      finishTime: r.finishTime,
-      dnf: r.dnf,
-    })),
-  };
-  await roomManager.setMatchState(nextMatch);
-}
-
-async function handleHostOnlineNextRoundAction(): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self || roomManager.getRole() !== 'host' || !activeTournament) return;
-  const current = roomManager.getMatchState();
-  if (!current || raceState.phase !== 'finished') return;
-
-  if (!activeTournament.roundRecorded) {
-    recordRoundResult(activeTournament, raceState);
-  }
-  if (!advanceToNextRound(activeTournament)) {
-    return;
-  }
-
-  audioEngine.playUiConfirm();
-  const seats = current.seats ?? [];
-  const slots = current.slots;
-  const lineup = extractLineupFromMatch(current);
-  const hostSlot = Math.max(
-    0,
-    slots.findIndex((s) => s.userId === self.userId),
-  );
-  await launchOnlineChampionshipRoundFromHost(seats, slots, lineup, hostSlot);
-}
-
-async function startOnlineRaceFromHost(): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self || roomManager.getRole() !== 'host') return;
-  const current = roomManager.getMatchState();
-  const { seats, slots, lineup } = reconcileHostLobbySeats({
-    players: roomManager.getPlayers(),
-    hostUserId: self.userId,
-    prevSeats: current?.seats,
-    prevSlots: current?.slots,
-  });
-  const hostSlot = Math.max(
-    0,
-    seats.findIndex((s) => s.userId === self.userId),
-  );
-
-  if (onlineMatchMode === 'tournament') {
-    const roster = buildTournamentRosterFromSeats(seats, self.userId);
-    const hostChar = seats[hostSlot]?.characterId ?? lineup[hostSlot] ?? 'apex';
-    activeTournament = createTournamentState(
-      hostChar,
-      onlineTournamentRuleset,
-      roster,
-      true,
-    );
-    await launchOnlineChampionshipRoundFromHost(seats, slots, lineup, hostSlot);
-    return;
-  }
-
-  activeTournament = null;
-  championshipFanfarePlayed = false;
-  clearOnlineRoundLoading();
+function restartSoloRace(nextChar?: CharacterId): void {
   chaosState = null;
-  skillViews.clearTransientVfx();
-  recentHostBlinks.length = 0;
-  resetRace(raceState, hostSlot, track, lineup, {
-    skillsEnabled: true,
-    gridOrderSlots: [0, 1, 2, 3],
-  });
-  builtTrack.setEnergyPadsVisible(true);
-  syncActiveKartViewVisibility();
-  configureOnlineSlots(
-    raceState,
-    slots.map((s) => ({
-      slot: s.slot,
-      characterId: s.characterId,
-      isBot: s.isBot,
-      isRemoteHuman: !s.isBot && s.slot !== hostSlot,
-      userId: s.userId,
-      displayName: s.displayName,
-    })),
-    hostSlot,
-  );
-  netSync.reset();
-  raceHud.reset();
-  resetAudioTrackers();
-  raceHud.setNetworkStatus('host', slots.filter((s) => !s.isBot).length, false);
-  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
-  simAccumulator = 0;
-  matchStartedInOnline = true;
-  pauseMenu.setNetRole('host', false);
-  screenManager.resetTo('RACING');
-
-  const nextMatch: MatchState = {
-    phase: 'countdown',
-    matchMode: 'single',
-    tournamentRuleset: onlineTournamentRuleset,
-    hostUserId: self.userId,
-    trackId: track.id,
-    lineup,
-    gridOrderSlots: [0, 1, 2, 3],
-    countdownTimer: raceState.countdownTimer,
-    goBannerTimer: 0,
-    raceElapsed: 0,
-    finishCountdown: null,
-    lobbyVersion: current?.lobbyVersion ?? 1,
-    raceSeq: (current?.raceSeq ?? 0) + 1,
-    roundLoading: false,
-    loadingRoundIndex: 0,
-    tournament: null,
-    seats,
-    slots,
-    standings: raceState.racers.map((r, idx) => ({
-      slot: idx,
-      racerId: r.profile.id,
-      rank: r.rank,
-      completedLaps: r.completedLaps,
-      currentLap: r.currentLap,
-      finished: r.finished,
-      finishTime: r.finishTime,
-      dnf: r.dnf,
-    })),
-  };
-  activeRaceSeq = nextMatch.raceSeq;
-  await roomManager.setMatchState(nextMatch);
-}
-
-async function returnHostToLobby(nextModeOverride?: MatchMode): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self || roomManager.getRole() !== 'host') return;
-  const current = roomManager.getMatchState();
-  if (nextModeOverride) {
-    onlineMatchMode = nextModeOverride;
-  }
   activeTournament = null;
   championshipFanfarePlayed = false;
-  clearOnlineRoundLoading();
-  matchStartedInOnline = false;
-  recentHostBlinks.length = 0;
-  resetAudioTrackers();
-  const { seats, slots, lineup } = reconcileHostLobbySeats({
-    players: roomManager.getPlayers(),
-    hostUserId: self.userId,
-    prevSeats: current?.seats,
-    prevSlots: current?.slots,
-  });
-  const hostSlot = Math.max(
-    0,
-    seats.findIndex((s) => s.userId === self.userId),
-  );
-  if (onlineMatchMode === 'tournament' && track.id !== 'sunset_circuit') {
-    switchActiveTrack('sunset_circuit');
-  }
-  enterGridShowcase(hostSlot, lineup);
-  const nextMatch: MatchState = {
-    phase: 'lobby',
-    matchMode: onlineMatchMode,
-    tournamentRuleset: onlineTournamentRuleset,
-    hostUserId: self.userId,
-    trackId: onlineMatchMode === 'tournament' ? 'sunset_circuit' : track.id,
-    lineup,
-    gridOrderSlots: [0, 1, 2, 3],
-    countdownTimer: 3.0,
-    goBannerTimer: 0,
-    raceElapsed: 0,
-    finishCountdown: null,
-    lobbyVersion: (current?.lobbyVersion ?? 0) + 1,
-    raceSeq: current?.raceSeq ?? 0,
-    roundLoading: false,
-    loadingRoundIndex: 0,
-    tournament: null,
-    seats,
-    slots,
-    standings: [],
-  };
-  await roomManager.setMatchState(nextMatch);
-  screenManager.resetTo('TITLE');
-  screenManager.push('ONLINE_LOBBY');
-  lobbyUI.showRoom('host', self.roomId, roomManager.getInviteUrl());
-  lobbyUI.renderRoomLobby(nextMatch, roomManager.getPlayers(), self.userId, 'host');
-}
-
-async function leaveOnlineToMenu(titleNoticeMsg?: string): Promise<void> {
-  matchStartedInOnline = false;
-  activeRaceSeq = -1;
-  activeTournament = null;
-  championshipFanfarePlayed = false;
-  activeHostUserId = null;
-  clearOnlineRoundLoading();
-  recentHostBlinks.length = 0;
-  seenGuestBlinkIds.clear();
   skillViews.clearTransientVfx();
-  netSync.reset();
-  await roomManager.leave();
-  resetRace(raceState, 0, track, buildSoloLineup(selectedSoloCharacter), {
-    skillsEnabled: true,
-  });
+  const charId = nextChar ?? selectedSoloCharacter;
+  selectedSoloCharacter = charId;
+  const lineup = buildSoloLineup(charId);
+  resetRace(raceState, 0, track, lineup, { skillsEnabled: true });
   builtTrack.setEnergyPadsVisible(true);
   syncActiveKartViewVisibility();
   raceHud.reset();
   resetAudioTrackers();
   raceHud.setNetworkStatus('offline', 1, false);
   pauseMenu.setNetRole('offline', false);
-  screenManager.resetTo('TITLE');
-  if (titleNoticeMsg) {
-    titleScreen.showNotice(titleNoticeMsg);
-  }
+  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
+  simAccumulator = 0;
+  screenManager.resetTo('RACING');
 }
 
-async function rejectLateJoinToLobby(reasonMsg: string): Promise<void> {
-  matchStartedInOnline = false;
-  activeRaceSeq = -1;
+function openSoloCharSelect(): void {
+  gameplayStop();
   activeTournament = null;
   championshipFanfarePlayed = false;
-  activeHostUserId = null;
-  clearOnlineRoundLoading();
-  netSync.reset();
-  await roomManager.leave();
-  resetRace(raceState, 0, track, buildSoloLineup(selectedSoloCharacter), {
-    skillsEnabled: true,
-  });
-  builtTrack.setEnergyPadsVisible(true);
-  syncActiveKartViewVisibility();
+  enterGridShowcase(charSelect.getSelectedCharacter());
   raceHud.reset();
-  resetAudioTrackers();
   screenManager.resetTo('TITLE');
-  lobbyUI.showMenu();
-  screenManager.push('ONLINE_LOBBY');
-  lobbyUI.showError(reasonMsg);
+  screenManager.push('SOLO_SETUP');
 }
 
-function applyMatchStateOnGuest(match: MatchState): void {
-  const self = roomManager.getSelfInfo();
-  if (!self) return;
-
-  activeHostUserId =
-    match.hostUserId ??
-    match.seats?.find((s) => s.isHost)?.userId ??
-    activeHostUserId;
-
-  if (!canAcceptUserInMatch(match, self.userId)) {
-    void rejectLateJoinToLobby('Championship already in progress — cannot join mid-season.');
-    return;
-  }
-
-  onlineMatchMode = match.matchMode ?? 'single';
-  onlineTournamentRuleset = match.tournamentRuleset ?? 'skills';
-
-  if (match.trackId && match.trackId !== track.id) {
-    switchActiveTrack(match.trackId);
-  }
-
-  const lineup = extractLineupFromMatch(match);
-
-  if (match.phase === 'lobby') {
-    activeTournament = null;
-    championshipFanfarePlayed = false;
-    clearOnlineRoundLoading();
-    const guestSlot = Math.max(
-      0,
-      match.slots.findIndex((s) => s.userId === self.userId),
-    );
-    if (matchStartedInOnline) {
-      matchStartedInOnline = false;
-      resetAudioTrackers();
-      enterGridShowcase(guestSlot, lineup);
-      screenManager.resetTo('TITLE');
-      screenManager.push('ONLINE_LOBBY');
-      lobbyUI.showRoom('guest', self.roomId, roomManager.getInviteUrl());
-    } else if (screenManager.current() === 'ONLINE_LOBBY') {
-      enterGridShowcase(guestSlot, lineup);
-    }
-    lobbyUI.renderRoomLobby(match, roomManager.getPlayers(), self.userId, 'guest');
-    return;
-  }
-
-  const isTourney = match.matchMode === 'tournament';
-  const skillsOn = isTourney ? match.tournamentRuleset !== 'no_skills' : true;
-
-  if (match.raceSeq !== activeRaceSeq) {
-    activeRaceSeq = match.raceSeq;
-    matchStartedInOnline = true;
-    chaosState = null;
-    seenGuestBlinkIds.clear();
-    skillViews.clearTransientVfx();
-    const guestSlot = Math.max(
-      0,
-      match.slots.findIndex((s) => s.userId === self.userId),
-    );
-    resetRace(raceState, guestSlot, track, lineup, {
-      skillsEnabled: skillsOn,
-      gridOrderSlots: match.gridOrderSlots,
-    });
-    builtTrack.setEnergyPadsVisible(skillsOn);
-    syncActiveKartViewVisibility();
-    configureOnlineSlots(
-      raceState,
-      match.slots.map((s) => ({
-        slot: s.slot,
-        characterId: s.characterId,
-        isBot: s.isBot,
-        isRemoteHuman: s.slot !== guestSlot,
-        userId: s.userId,
-        displayName: s.displayName,
-      })),
-      guestSlot,
-    );
-    netSync.reset();
-    raceHud.reset();
-    resetAudioTrackers();
-    championshipFanfarePlayed = false;
-    raceHud.setNetworkStatus('guest', countHumansInMatch(match), isTourney);
-    chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
-    simAccumulator = 0;
-    guestSkillWasPressed = false;
-    pauseMenu.setNetRole('guest', isTourney);
-    screenManager.resetTo('RACING');
-
-    if (isTourney) {
-      roomManager.sendRoundReady({
-        roundIndex: match.loadingRoundIndex ?? match.tournament?.roundIndex ?? 0,
-        raceSeq: match.raceSeq,
-      });
-    }
-  }
-
-  isOnlineRoundLoading = Boolean(match.roundLoading);
-  if (isOnlineRoundLoading) {
-    const roundIdx = match.loadingRoundIndex ?? match.tournament?.roundIndex ?? 0;
-    const roundNum = roundIdx + 1;
-    const trackName = TRACKS_BY_ID[match.trackId]?.name ?? '';
-    raceHud.setRoundLoading(true, roundNum, trackName);
-  } else {
-    raceHud.setRoundLoading(false);
-  }
-
-  if (isTourney && match.tournament) {
-    activeTournament = applyTournamentSnapshot(
-      match.tournament,
-      raceState.playerSlot,
-      true,
-    );
-    if (isTournamentComplete(activeTournament) && !championshipFanfarePlayed) {
-      championshipFanfarePlayed = true;
-      const champRank = activeTournament.standings.findIndex((s) => s.isPlayer) + 1;
-      audioEngine.playChampionshipFanfare(champRank === 1);
-    }
-  } else if (!isTourney) {
-    activeTournament = null;
-  }
-
-  for (const s of match.slots) {
-    const racer = raceState.racers[s.slot];
-    if (!racer) continue;
-    racer.isBot = s.isBot;
-    racer.displayName = s.displayName;
-  }
-
-  raceState.skillsEnabled = skillsOn;
-  raceState.phase = match.phase;
-  raceState.countdownTimer = match.countdownTimer;
-  raceState.goBannerTimer = match.goBannerTimer;
-  raceState.raceElapsed = match.raceElapsed;
-  raceState.finishCountdown = match.finishCountdown ?? null;
-  if (match.phase === 'finished' && match.standings.length > 0) {
-    for (const st of match.standings) {
-      const racer = raceState.racers[st.slot];
-      if (!racer) continue;
-      racer.rank = st.rank;
-      racer.completedLaps = st.completedLaps;
-      racer.currentLap = st.currentLap;
-      racer.finished = st.finished;
-      racer.finishTime = st.finishTime;
-      racer.dnf = Boolean(st.dnf);
-    }
-  }
-  raceHud.setNetworkStatus('guest', countHumansInMatch(match), isTourney);
+function exitSoloToTitle(): void {
+  gameplayStop();
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  raceState.skillsEnabled = true;
+  builtTrack.setEnergyPadsVisible(true);
+  raceHud.reset();
+  pauseMenu.setNetRole('offline', false);
+  screenManager.resetTo('TITLE');
 }
 
-function applyWorldSnapOnGuest(snap: WorldSnapMsg): void {
-  if (isOnlineRoundLoading) return;
-  const rxMs = performance.now();
-  for (const botPose of snap.bots) {
-    if (botPose.slot !== raceState.playerSlot) {
-      netSync.pushRemotePose(botPose, rxMs);
-    }
-  }
+const scratchExL = new Vector3();
+const scratchExR = new Vector3();
 
-  raceState.phase = snap.phase === 'lobby' ? 'countdown' : snap.phase;
-  raceState.countdownTimer = snap.countdownTimer;
-  raceState.goBannerTimer = snap.goBannerTimer;
-  if (
-    raceState.phase !== 'racing' ||
-    Math.abs(raceState.raceElapsed - snap.raceElapsed) > 0.25
-  ) {
-    raceState.raceElapsed = snap.raceElapsed;
-  }
-  raceState.finishCountdown = snap.finishCountdown ?? null;
-
-  raceState.skillWorld.orbs.length = 0;
-  for (const o of snap.orbs) {
-    raceState.skillWorld.orbs.push({
-      id: o.id,
-      ownerId: o.ownerId,
-      targetId: o.targetId,
-      s: o.s,
-      t: o.s / Math.max(1, raceState.track.totalLength),
-      lateralOffset: o.lat,
-      position: { x: o.x, y: o.y, z: o.z },
-      remainingLife: o.life,
-      armDelay: 0,
-    });
-  }
-
-  raceState.skillWorld.mines.length = 0;
-  for (const m of snap.mines) {
-    raceState.skillWorld.mines.push({
-      id: m.id,
-      ownerId: m.ownerId,
-      s: m.s,
-      lateralOffset: m.lat,
-      position: { x: m.x, y: m.y, z: m.z },
-      remainingLife: m.life,
-      armDelay: 0,
-    });
-  }
-
-  raceState.skillWorld.pulses.length = 0;
-  for (const p of snap.pulses) {
-    raceState.skillWorld.pulses.push({
-      id: p.id,
-      center: { x: p.x, y: p.y, z: p.z },
-      radius: p.radius,
-      maxRadius: p.maxRadius,
-      remainingLife: p.life,
-      maxLife: p.maxLife,
-      colorHex: p.colorHex,
-    });
-  }
-
-  for (const st of snap.standings) {
-    const racer = raceState.racers[st.slot];
-    if (!racer) continue;
-    racer.rank = st.rank;
-    racer.completedLaps = st.completedLaps;
-    racer.currentLap = st.currentLap;
-    racer.finished = st.finished;
-    racer.finishTime = st.finishTime;
-    racer.dnf = Boolean(st.dnf);
-  }
-
-  if (snap.blinks) {
-    for (const b of snap.blinks) {
-      if (seenGuestBlinkIds.has(b.id)) continue;
-      seenGuestBlinkIds.add(b.id);
-      const fromPos = { x: b.x0, y: b.y0, z: b.z0 };
-      const toPos = { x: b.x1, y: b.y1, z: b.z1 };
-      skillViews.addBlinkStreak(fromPos, toPos, b.colorHex);
-      particlePool.spawnBurst(b.x0, b.y0 + 0.5, b.z0, b.colorHex, 14, 10);
-      particlePool.spawnBurst(b.x1, b.y1 + 0.5, b.z1, 0xfef08a, 16, 11);
-    }
-  }
-
-  const localSlot = raceState.playerSlot;
-  const authCd = snap.cooldowns[localSlot];
-  if (authCd !== undefined) {
-    const localKart = getPlayerEntry(raceState).kart;
-    if (Math.abs(localKart.skillCooldown - authCd) > 0.35) {
-      localKart.skillCooldown = authCd;
-    }
+function getBoostParticleColor(tier: BoostColorTier): number {
+  switch (tier) {
+    case 'dash':
+      return 0xff453a;
+    case 'pad':
+      return 0x00f5ff;
+    case 'purple':
+      return 0xd946ef;
+    case 'orange':
+      return 0xf97316;
+    case 'blue':
+      return 0x38bdf8;
+    default:
+      return 0xffaa00;
   }
 }
 
@@ -1493,443 +828,6 @@ function handleLocalFeedbackEvents(events: readonly SkillEvent[]): void {
     ) {
       chaseCamera.addTrauma((ev.hitCount ?? 0) > 0 ? 0.45 : 0.25);
     }
-  }
-}
-
-function forwardHostSkillEventsToGuests(events: readonly SkillEvent[]): void {
-  if (roomManager.getRole() !== 'host') return;
-  for (const ev of events) {
-    if (ev.type === 'dash') {
-      const caster = raceState.racers.find((r) => r.profile.id === ev.racerId);
-      if (caster && caster.isRemoteHuman && caster.remoteUserId) {
-        roomManager.sendHitEvent(
-          {
-            seq: ++hitEventSeq,
-            kind: 'dash_approved',
-            targetSlot: raceState.racers.indexOf(caster),
-            sourceId: ev.racerId,
-            spinoutDuration: 0,
-            impulseX: 0,
-            impulseZ: 0,
-            hopVel: 0,
-            speedFactor: 1,
-            hitCount: 0,
-            cooldownSeconds: caster.kart.skillCooldown,
-          },
-          caster.remoteUserId,
-        );
-      }
-      continue;
-    }
-
-    if (ev.type === 'phase_blink') {
-      recentHostBlinks.push({
-        id: ++blinkNetSeq,
-        x0: Number((ev.originX ?? ev.position.x).toFixed(2)),
-        y0: Number((ev.originY ?? ev.position.y).toFixed(2)),
-        z0: Number((ev.originZ ?? ev.position.z).toFixed(2)),
-        x1: Number(ev.position.x.toFixed(2)),
-        y1: Number(ev.position.y.toFixed(2)),
-        z1: Number(ev.position.z.toFixed(2)),
-        colorHex: 0xf59e0b,
-        ttl: 0.45,
-      });
-      const caster = raceState.racers.find((r) => r.profile.id === ev.racerId);
-      if (caster && caster.isRemoteHuman && caster.remoteUserId) {
-        roomManager.sendHitEvent(
-          {
-            seq: ++hitEventSeq,
-            kind: 'blink_approved',
-            targetSlot: raceState.racers.indexOf(caster),
-            sourceId: ev.racerId,
-            spinoutDuration: 0,
-            impulseX: 0,
-            impulseZ: 0,
-            hopVel: 0,
-            speedFactor: 1,
-            hitCount: 0,
-            cooldownSeconds: caster.kart.skillCooldown,
-            warpX: caster.kart.pose.position.x,
-            warpY: caster.kart.pose.position.y,
-            warpZ: caster.kart.pose.position.z,
-            warpYaw: caster.kart.pose.yaw,
-            originX: ev.originX,
-            originY: ev.originY,
-            originZ: ev.originZ,
-          },
-          caster.remoteUserId,
-        );
-      }
-      continue;
-    }
-
-    if (ev.type === 'energy_pad') {
-      const target = raceState.racers.find((r) => r.profile.id === ev.racerId);
-      if (target && target.isRemoteHuman && target.remoteUserId) {
-        roomManager.sendHitEvent(
-          {
-            seq: ++hitEventSeq,
-            kind: 'energy_pad',
-            targetSlot: raceState.racers.indexOf(target),
-            sourceId: ev.racerId,
-            spinoutDuration: 0,
-            impulseX: 0,
-            impulseZ: 0,
-            hopVel: 0,
-            speedFactor: 1,
-            hitCount: 0,
-            cooldownSeconds: target.kart.skillCooldown,
-          },
-          target.remoteUserId,
-        );
-      }
-      continue;
-    }
-
-    if (ev.type === 'shield_block') {
-      const defender = raceState.racers.find((r) => r.profile.id === ev.racerId);
-      if (defender && defender.isRemoteHuman && defender.remoteUserId) {
-        roomManager.sendHitEvent(
-          {
-            seq: ++hitEventSeq,
-            kind: 'shield_block',
-            targetSlot: raceState.racers.indexOf(defender),
-            sourceId: ev.targetId ?? '',
-            spinoutDuration: 0,
-            impulseX: 0,
-            impulseZ: 0,
-            hopVel: 0,
-            speedFactor: 1,
-            hitCount: ev.hitCount ?? 0,
-            cooldownSeconds: defender.kart.skillCooldown,
-          },
-          defender.remoteUserId,
-        );
-      }
-      continue;
-    }
-
-    if (ev.type === 'orb_hit' || ev.type === 'mine_hit' || ev.type === 'knockback') {
-      if (!ev.targetId) continue;
-      const victim = raceState.racers.find((r) => r.profile.id === ev.targetId);
-      if (victim && victim.isRemoteHuman && victim.remoteUserId) {
-        roomManager.sendHitEvent(
-          {
-            seq: ++hitEventSeq,
-            kind: ev.type,
-            targetSlot: raceState.racers.indexOf(victim),
-            sourceId: ev.racerId,
-            spinoutDuration: ev.type === 'knockback' ? 0 : 1.2,
-            impulseX: ev.impulseX ?? 0,
-            impulseZ: ev.impulseZ ?? 0,
-            hopVel: ev.type === 'knockback' ? 5.2 : 0,
-            speedFactor: ev.type === 'knockback' ? 0.75 : 0.45,
-            hitCount: 0,
-            cooldownSeconds: victim.kart.skillCooldown,
-          },
-          victim.remoteUserId,
-        );
-      }
-    }
-  }
-}
-
-roomManager.setCallbacks({
-  onPlayersChanged: (players) => {
-    const role = roomManager.getRole();
-    const self = roomManager.getSelfInfo();
-    if (!self) return;
-    if (role === 'host') {
-      reconcileHostLobbyMatch();
-    } else if (role === 'guest') {
-      lobbyUI.renderRoomLobby(roomManager.getMatchState(), players, self.userId, 'guest');
-    }
-  },
-  onMatchStateChanged: (match) => {
-    if (roomManager.getRole() === 'guest') {
-      applyMatchStateOnGuest(match);
-    }
-  },
-  onLobbyClaim: (msg: LobbyClaimMsg, userId: string) => {
-    if (roomManager.getRole() !== 'host') return;
-    const current = roomManager.getMatchState();
-    if (current && current.phase !== 'lobby') return;
-    reconcileHostLobbyMatch({
-      userId,
-      characterId: msg.characterId,
-      name: msg.name,
-    });
-  },
-  onRoundReady: (msg: RoundReadyMsg, userId: string) => {
-    if (roomManager.getRole() !== 'host' || !isOnlineRoundLoading) return;
-    if (msg.raceSeq !== loadingRaceSeq || msg.roundIndex !== loadingRoundIndex) return;
-    pendingRoundReadyUsers.delete(userId);
-    if (pendingRoundReadyUsers.size === 0) {
-      void finishHostRoundLoading(msg.raceSeq, msg.roundIndex);
-    }
-  },
-  onUserJoin: () => {
-    if (roomManager.getRole() !== 'host') return;
-    const current = roomManager.getMatchState();
-    const lockedSeason =
-      current &&
-      current.matchMode === 'tournament' &&
-      (current.phase !== 'lobby' || Boolean(current.roundLoading) || Boolean(current.tournament));
-    if (lockedSeason) {
-      void roomManager.setMatchState(current);
-      return;
-    }
-    if (!current || current.phase === 'lobby') {
-      reconcileHostLobbyMatch();
-    } else {
-      void roomManager.setMatchState(current);
-    }
-  },
-  onKartPose: (msg, userId) => {
-    const role = roomManager.getRole();
-    if (role === 'host') {
-      const slotEntry = raceState.racers[msg.slot];
-      if (!slotEntry || slotEntry.remoteUserId !== userId) return;
-      netSync.pushRemotePose(msg, performance.now());
-      applyRemoteKartSnapshot(slotEntry, track, msg, 1 / 20);
-      slotEntry.kart.skillCooldown = Math.max(0, slotEntry.kart.skillCooldown);
-    } else if (role === 'guest') {
-      if (msg.slot !== raceState.playerSlot) {
-        netSync.pushRemotePose(msg, performance.now());
-      }
-    }
-  },
-  onSkillReq: (msg, userId) => {
-    if (roomManager.getRole() !== 'host') return;
-    if (!raceState.skillsEnabled || isOnlineRoundLoading) return;
-    const racer = raceState.racers[msg.slot];
-    if (!racer || racer.remoteUserId !== userId) return;
-    if (raceState.phase !== 'racing' || getSkillStartLockRemaining(raceState) > 0) return;
-    tryActivateSkill(raceState.skillWorld, racer, raceState.racers, track, {
-      phase: raceState.phase,
-      raceElapsed: raceState.raceElapsed,
-      skillsEnabled: raceState.skillsEnabled,
-    });
-  },
-  onWorldSnap: (snap) => {
-    if (roomManager.getRole() === 'guest') {
-      applyWorldSnapOnGuest(snap);
-    }
-  },
-  onHitEvent: (hit) => {
-    if (roomManager.getRole() !== 'guest') return;
-    if (hit.targetSlot !== raceState.playerSlot) return;
-    const localPlayer = getPlayerEntry(raceState);
-    applyHitEventToKart(localPlayer.kart, hit, track);
-
-    if (hit.kind === 'dash_approved') {
-      raceHud.pushAlert('TURBO DASH!', 'good', 1.4);
-      chaseCamera.addTrauma(0.32);
-      audioEngine.playSkillSfx('dash');
-      particlePool.spawnBurst(localPlayer.kart.pose.position.x, localPlayer.kart.pose.position.y, localPlayer.kart.pose.position.z, 0xff453a, 12, 9);
-    } else if (hit.kind === 'blink_approved') {
-      raceHud.pushAlert('PHASE BLINK!', 'good', 1.2);
-      chaseCamera.addTrauma(0.28);
-      audioEngine.playSkillSfx('phase_blink');
-      const origin = {
-        x: hit.originX ?? localPlayer.kart.pose.position.x,
-        y: hit.originY ?? localPlayer.kart.pose.position.y,
-        z: hit.originZ ?? localPlayer.kart.pose.position.z,
-      };
-      skillViews.addBlinkStreak(origin, localPlayer.kart.pose.position, 0xf59e0b);
-      particlePool.spawnBurst(origin.x, origin.y + 0.55, origin.z, 0xf59e0b, 14, 10);
-      particlePool.spawnBurst(localPlayer.kart.pose.position.x, localPlayer.kart.pose.position.y + 0.55, localPlayer.kart.pose.position.z, 0xfef08a, 18, 12);
-    } else if (hit.kind === 'shield_block') {
-      raceHud.pushAlert(
-        hit.hitCount > 0 ? `SHIELD BLOCKED! HIT x${hit.hitCount}` : 'SHIELD BLOCKED!',
-        'good',
-        1.8,
-      );
-      chaseCamera.addTrauma(0.45);
-      audioEngine.playSkillSfx('shield_block');
-      particlePool.spawnBurst(localPlayer.kart.pose.position.x, localPlayer.kart.pose.position.y, localPlayer.kart.pose.position.z, 0x10b981, 16, 10);
-    } else if (hit.kind === 'knockback') {
-      raceHud.pushAlert('KNOCKED BACK!', 'warn', 1.5);
-      chaseCamera.addTrauma(0.68);
-      raceHud.triggerHitFlash();
-      audioEngine.playSkillSfx('knockback');
-    } else if (hit.kind === 'orb_hit') {
-      raceHud.pushAlert('HIT BY HOMING ORB!', 'warn', 1.6);
-      chaseCamera.addTrauma(0.68);
-      raceHud.triggerHitFlash();
-      audioEngine.playSkillSfx('orb_hit');
-      particlePool.spawnBurst(localPlayer.kart.pose.position.x, localPlayer.kart.pose.position.y, localPlayer.kart.pose.position.z, 0x00f5ff, 16, 11);
-    } else if (hit.kind === 'mine_hit') {
-      raceHud.pushAlert('SHOCK MINE HIT!', 'warn', 1.6);
-      chaseCamera.addTrauma(0.68);
-      raceHud.triggerHitFlash();
-      audioEngine.playSkillSfx('mine_hit');
-      particlePool.spawnBurst(localPlayer.kart.pose.position.x, localPlayer.kart.pose.position.y, localPlayer.kart.pose.position.z, 0xc084fc, 16, 11);
-    } else if (hit.kind === 'energy_pad') {
-      raceHud.pushAlert('ENERGY PAD (-3.0s)', 'info', 1.1);
-      audioEngine.playSkillSfx('energy_pad');
-    }
-  },
-  onUserLeave: (userId) => {
-    const role = roomManager.getRole();
-    if (role === 'guest') {
-      if (activeHostUserId && userId === activeHostUserId) {
-        const msg =
-          activeTournament || onlineMatchMode === 'tournament'
-            ? 'Host disconnected — championship ended'
-            : 'Host disconnected — room closed';
-        void leaveOnlineToMenu(msg);
-      }
-      return;
-    }
-    if (role !== 'host') return;
-    const current = roomManager.getMatchState();
-    if (!current) return;
-
-    if (current.phase === 'lobby') {
-      reconcileHostLobbyMatch();
-      return;
-    }
-
-    const slotsCopy = current.slots.map((s) => ({ ...s }));
-    const seatsCopy = current.seats ? current.seats.map((s) => ({ ...s })) : undefined;
-    const freedSlot = reassignDisconnectedSlotToBot(
-      slotsCopy,
-      userId,
-      raceState.racers.map((r) => r.profile.name),
-    );
-    if (freedSlot !== -1) {
-      handOffSlotToBot(raceState, freedSlot);
-      netSync.clearSlot(freedSlot);
-      if (seatsCopy && seatsCopy[freedSlot]) {
-        seatsCopy[freedSlot] = {
-          ...seatsCopy[freedSlot],
-          userId: null,
-          name: slotsCopy[freedSlot].displayName,
-          isHost: false,
-          connected: false,
-        };
-      }
-      if (activeTournament) {
-        markTournamentSeatDisconnected(
-          activeTournament,
-          freedSlot,
-          slotsCopy[freedSlot].displayName,
-        );
-      }
-
-      if (isOnlineRoundLoading && pendingRoundReadyUsers.has(userId)) {
-        pendingRoundReadyUsers.delete(userId);
-        if (pendingRoundReadyUsers.size === 0) {
-          window.clearTimeout(roundLoadingTimerId);
-          roundLoadingTimerId = 0;
-          isOnlineRoundLoading = false;
-          loadingRoundIndex = -1;
-          loadingRaceSeq = -1;
-          raceHud.setRoundLoading(false);
-          raceState.countdownTimer = COUNTDOWN_DURATION;
-          raceState.phase = 'countdown';
-        }
-      }
-
-      const updated: MatchState = {
-        ...current,
-        seats: seatsCopy,
-        slots: slotsCopy,
-        roundLoading: isOnlineRoundLoading,
-        countdownTimer: raceState.countdownTimer,
-        phase: raceState.phase,
-        tournament: activeTournament
-          ? serializeTournamentSnapshot(activeTournament)
-          : current.tournament,
-      };
-      void roomManager.setMatchState(updated);
-      raceHud.setNetworkStatus('host', countHumansInMatch(updated), activeTournament !== null);
-      const freedName = raceState.racers[freedSlot]?.profile.name ?? 'Racer';
-      raceHud.pushAlert(
-        `${freedName} left — AI Bot took over`,
-        'info',
-        2.2,
-      );
-    }
-  },
-  onError: (err) => {
-    if (err.code === 'room-full') {
-      lobbyUI.showError('Room is full (max 4 players).');
-      void leaveOnlineToMenu();
-      return;
-    }
-    if (err.code === 'peer-connect-failed') {
-      const missingTurn = !err.turnConfigured || !roomManager.hasTurnConfigured();
-      const note = missingTurn
-        ? 'A friend had trouble connecting over strict NAT/firewall (no TURN relay configured). Other peers can still race, or retry joining.'
-        : 'A friend had trouble establishing a direct P2P link. They can retry joining — Host can still start the race.';
-      lobbyUI.showError(note, true);
-      return;
-    }
-    lobbyUI.showError(`Network error (${err.code}): ${err.message}`);
-  },
-});
-
-function restartSoloRace(nextChar?: CharacterId): void {
-  chaosState = null;
-  activeTournament = null;
-  championshipFanfarePlayed = false;
-  skillViews.clearTransientVfx();
-  const charId = nextChar ?? selectedSoloCharacter;
-  selectedSoloCharacter = charId;
-  const lineup = buildSoloLineup(charId);
-  resetRace(raceState, 0, track, lineup, { skillsEnabled: true });
-  builtTrack.setEnergyPadsVisible(true);
-  syncActiveKartViewVisibility();
-  netSync.reset();
-  raceHud.reset();
-  resetAudioTrackers();
-  raceHud.setNetworkStatus('offline', 1, false);
-  pauseMenu.setNetRole('offline', false);
-  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
-  simAccumulator = 0;
-  screenManager.resetTo('RACING');
-}
-
-function openSoloCharSelect(): void {
-  activeTournament = null;
-  championshipFanfarePlayed = false;
-  enterGridShowcase(charSelect.getSelectedCharacter());
-  netSync.reset();
-  raceHud.reset();
-  screenManager.resetTo('TITLE');
-  screenManager.push('SOLO_SETUP');
-}
-
-function exitSoloToTitle(): void {
-  activeTournament = null;
-  championshipFanfarePlayed = false;
-  raceState.skillsEnabled = true;
-  builtTrack.setEnergyPadsVisible(true);
-  netSync.reset();
-  raceHud.reset();
-  pauseMenu.setNetRole('offline', false);
-  screenManager.resetTo('TITLE');
-}
-
-const scratchExL = new Vector3();
-const scratchExR = new Vector3();
-
-function getBoostParticleColor(tier: BoostColorTier): number {
-  switch (tier) {
-    case 'dash':
-      return 0xff453a;
-    case 'pad':
-      return 0x00f5ff;
-    case 'purple':
-      return 0xd946ef;
-    case 'orange':
-      return 0xf97316;
-    case 'blue':
-      return 0x38bdf8;
-    default:
-      return 0xffaa00;
   }
 }
 
@@ -2090,7 +988,6 @@ function emitKartParticles(): void {
         const rx = pos.x + right.x * side * 0.74 - fwd.x * 0.92;
         const ry = pos.y + 0.12;
         const rz = pos.z + right.z * side * 0.74 - fwd.z * 0.92;
-        // Crisp translucent water spray mist plume
         particlePool.spawn(
           rx + (Math.random() - 0.5) * 0.14,
           ry + 0.04,
@@ -2104,7 +1001,6 @@ function emitKartParticles(): void {
           0.22,
           -7.5,
         );
-        // Fine aqua water droplets arcing behind rear tires
         particlePool.spawn(
           rx + (Math.random() - 0.5) * 0.14,
           ry,
@@ -2166,18 +1062,24 @@ function emitKartParticles(): void {
   }
 }
 
-// Start on Opening Screen (or auto-jump into Online Lobby if ?room=... is present)
+// Start on Opening Screen (live Chaos Attract Mode) & initialize Poki SDK
 screenManager.resetTo('TITLE');
-if (urlRoomId) {
-  lobbyUI.showMenu();
-  screenManager.push('ONLINE_LOBBY');
-}
+
+const loadingFallbackTimer = window.setTimeout(() => {
+  notifyLoadingFinished();
+}, 4000);
+
+void Promise.all([
+  initPoki(),
+  Promise.allSettled([propPreloadPromise, ...kartPreloadPromises]),
+]).then(() => {
+  window.clearTimeout(loadingFallbackTimer);
+  notifyLoadingFinished();
+});
 
 Object.assign(window, {
   raceState,
   track,
-  roomManager,
-  netSync,
   audioEngine,
   particlePool,
   screenManager,
@@ -2186,36 +1088,41 @@ Object.assign(window, {
 });
 
 sceneManager.start((dt, elapsed) => {
-  screenManager.pollGamepad(dt);
+  const adPlaying = isPokiAdPlaying();
+  const simBlocked = adPlaying || rotateLocked;
+  if (!simBlocked) {
+    screenManager.pollGamepad(dt);
+  }
 
   const topScreen = screenManager.current();
-  const netRole = roomManager.getRole();
   const inRaceStack = screenManager.has('RACING');
   const isChaosMode =
     !inRaceStack &&
     (topScreen === 'TITLE' || topScreen === 'HOW_TO_PLAY' || topScreen === 'SETTINGS');
   const isShowcaseMode =
-    !inRaceStack && (topScreen === 'SOLO_SETUP' || topScreen === 'ONLINE_LOBBY');
-  const isSoloPaused = inRaceStack && topScreen !== 'RACING' && topScreen !== 'RESULTS' && netRole === 'offline';
+    !inRaceStack && (topScreen === 'SOLO_SETUP' || topScreen === 'TOURNAMENT_SETUP');
+  const isSoloPaused = inRaceStack && topScreen !== 'RACING' && topScreen !== 'RESULTS';
+
+  touchControls.setVisible(touchModeActive && topScreen === 'RACING' && !simBlocked);
 
   let input = { throttle: 0, brake: 0, steer: 0, drift: false, skill: false };
-  const nowMs = performance.now();
 
   if (isChaosMode && chaosState) {
-    // 1. Live 4-Kart Chaos Attract Mode on Sunset Circuit
     inputSampler.consumeResetPressed();
-    simAccumulator = Math.min(simAccumulator + dt, SIM_FIXED_DT * MAX_SIM_SUBSTEPS);
-    while (simAccumulator >= SIM_FIXED_DT) {
-      const events = stepChaosShowcase(chaosState, raceState, SIM_FIXED_DT);
-      handleChaosParticles(events);
-      simAccumulator -= SIM_FIXED_DT;
-    }
+    if (!simBlocked) {
+      simAccumulator = Math.min(simAccumulator + dt, SIM_FIXED_DT * MAX_SIM_SUBSTEPS);
+      while (simAccumulator >= SIM_FIXED_DT) {
+        const events = stepChaosShowcase(chaosState, raceState, SIM_FIXED_DT);
+        handleChaosParticles(events);
+        simAccumulator -= SIM_FIXED_DT;
+      }
 
-    checkRacerVfxTransitions();
-    particleEmitAccum += dt;
-    if (particleEmitAccum >= 0.033) {
-      particleEmitAccum = 0;
-      emitKartParticles();
+      checkRacerVfxTransitions();
+      particleEmitAccum += dt;
+      if (particleEmitAccum >= 0.033) {
+        particleEmitAccum = 0;
+        emitKartParticles();
+      }
     }
 
     audioEngine.updateContinuous({
@@ -2226,7 +1133,7 @@ sceneManager.start((dt, elapsed) => {
       isOffRoad: false,
     });
 
-    const alpha = simAccumulator / SIM_FIXED_DT;
+    const alpha = simBlocked ? 0 : simAccumulator / SIM_FIXED_DT;
     for (const racer of raceState.racers) {
       const view = kartViews.get(racer.profile.id);
       if (!view) continue;
@@ -2239,9 +1146,11 @@ sceneManager.start((dt, elapsed) => {
       camTarget.packCenter.y,
       camTarget.packCenter.z,
     );
-    menuCamera.updateChaos(camTarget, dt);
-    particlePool.update(dt);
-    builtTrack.update(elapsed, sceneManager.camera.position);
+    if (!simBlocked) {
+      menuCamera.updateChaos(camTarget, dt);
+      particlePool.update(dt);
+      builtTrack.update(elapsed, sceneManager.camera.position);
+    }
     skillViews.sync(raceState.skillWorld, elapsed);
     raceHud.updateToast(dt);
     debugHud.update({
@@ -2249,13 +1158,12 @@ sceneManager.start((dt, elapsed) => {
       renderer: sceneManager.renderer,
       race: raceState,
       input,
-      netStats: roomManager.getRateStats(nowMs),
+      netStats: OFFLINE_NET_STATS,
     });
     return;
   }
 
   if (isShowcaseMode) {
-    // 2. Grid Showcase Mode (Solo Setup / Online Lobby)
     inputSampler.consumeResetPressed();
     audioEngine.updateContinuous({
       active: false,
@@ -2271,15 +1179,17 @@ sceneManager.start((dt, elapsed) => {
       view.sync(racer.kart.pose, racer.kart, elapsed);
     }
 
-    const targetRacer = raceState.racers[showcaseSlot] ?? raceState.racers[0];
+    const targetRacer = raceState.racers[raceState.playerSlot] ?? raceState.racers[0];
     sceneManager.setShadowTarget(
       targetRacer.kart.pose.position.x,
       targetRacer.kart.pose.position.y,
       targetRacer.kart.pose.position.z,
     );
-    menuCamera.updateShowcase(targetRacer.kart.pose, dt);
-    particlePool.update(dt);
-    builtTrack.update(elapsed, sceneManager.camera.position);
+    if (!simBlocked) {
+      menuCamera.updateShowcase(targetRacer.kart.pose, dt);
+      particlePool.update(dt);
+      builtTrack.update(elapsed, sceneManager.camera.position);
+    }
     skillViews.sync(raceState.skillWorld, elapsed);
     raceHud.updateToast(dt);
     debugHud.update({
@@ -2287,71 +1197,57 @@ sceneManager.start((dt, elapsed) => {
       renderer: sceneManager.renderer,
       race: raceState,
       input,
-      netStats: roomManager.getRateStats(nowMs),
+      netStats: OFFLINE_NET_STATS,
     });
     return;
   }
 
   // 3. Active Race / Pause / Results Mode
-  const isWaitingRoundLoad = netRole !== 'offline' && isOnlineRoundLoading;
-  const allowDrivingInput = topScreen === 'RACING' && !isWaitingRoundLoad;
+  const allowDrivingInput = topScreen === 'RACING' && !simBlocked;
   if (
-    !isWaitingRoundLoad &&
-    (allowDrivingInput || (topScreen === 'RESULTS' && netRole === 'offline' && !activeTournament)) &&
+    !simBlocked &&
+    (allowDrivingInput || (topScreen === 'RESULTS' && !activeTournament)) &&
     inputSampler.consumeResetPressed()
   ) {
-    if (netRole === 'offline') {
-      if (activeTournament) {
-        launchCurrentTournamentRound();
-      } else {
-        restartSoloRace();
-      }
-    } else if (netRole === 'host' && !activeTournament) {
-      void startOnlineRaceFromHost();
-    }
+    void replayCurrentRaceWithBreak();
   } else if (!allowDrivingInput) {
     inputSampler.consumeResetPressed();
   }
 
-  input = allowDrivingInput
-    ? inputSampler.sample()
-    : { throttle: 0, brake: 0, steer: 0, drift: false, skill: false };
-
-  if (!isSoloPaused && !isWaitingRoundLoad) {
-    if (netRole === 'guest') {
-      const skillPressed = input.skill && !guestSkillWasPressed;
-      guestSkillWasPressed = input.skill;
-      if (
-        raceState.skillsEnabled &&
-        skillPressed &&
-        raceState.phase === 'racing' &&
-        getSkillStartLockRemaining(raceState) <= 0
-      ) {
-        const localPlayer = getPlayerEntry(raceState);
-        if (localPlayer.kart.skillCooldown <= 0 && localPlayer.kart.spinoutTimer <= 0) {
-          roomManager.sendSkillReq({
-            slot: raceState.playerSlot,
-            seq: ++skillReqSeq,
-          });
-        }
-      }
+  if (allowDrivingInput) {
+    const kbInput = inputSampler.sample();
+    if (touchControls.isVisible()) {
+      const tInput = touchControls.sampleInput();
+      const usingTouchBrake = tInput.brake > 0;
+      input = {
+        throttle: usingTouchBrake ? 0 : Math.max(kbInput.throttle, tInput.throttle),
+        brake: Math.max(kbInput.brake, tInput.brake),
+        steer: Math.abs(kbInput.steer) > Math.abs(tInput.steer) ? kbInput.steer : tInput.steer,
+        drift: kbInput.drift || tInput.drift,
+        skill: kbInput.skill || tInput.skill,
+      };
+    } else {
+      input = kbInput;
     }
+  }
 
-    const prevPhase = raceState.phase;
+  if (!isSoloPaused && !simBlocked) {
+    const prevRacePhaseBeforeStep = raceState.phase;
     simAccumulator = Math.min(
       simAccumulator + dt,
       SIM_FIXED_DT * MAX_SIM_SUBSTEPS,
     );
 
     while (simAccumulator >= SIM_FIXED_DT) {
-      stepRace(raceState, input, SIM_FIXED_DT, {
-        isGuestClient: netRole === 'guest',
-      });
+      stepRace(raceState, input, SIM_FIXED_DT, { isGuestClient: false });
       simAccumulator -= SIM_FIXED_DT;
     }
 
+    const events = consumeSkillEvents(raceState);
+    handleLocalFeedbackEvents(events);
+
+    const player = getPlayerEntry(raceState);
     if (
-      netRole !== 'guest' &&
       activeTournament &&
       !activeTournament.roundRecorded &&
       raceState.phase === 'finished'
@@ -2363,46 +1259,6 @@ sceneManager.start((dt, elapsed) => {
         audioEngine.playChampionshipFanfare(champRank === 1);
       }
     }
-
-    if (netRole !== 'guest') {
-      const events = consumeSkillEvents(raceState);
-      handleLocalFeedbackEvents(events);
-      if (netRole === 'host') {
-        forwardHostSkillEventsToGuests(events);
-        if (raceState.phase !== prevPhase) {
-          const curMatch = roomManager.getMatchState();
-          if (curMatch) {
-            void roomManager.setMatchState({
-              ...curMatch,
-              phase: raceState.phase,
-              countdownTimer: raceState.countdownTimer,
-              goBannerTimer: raceState.goBannerTimer,
-              raceElapsed: raceState.raceElapsed,
-              finishCountdown: raceState.finishCountdown,
-              tournament:
-                activeTournament
-                  ? serializeTournamentSnapshot(activeTournament)
-                  : curMatch.tournament,
-              standings:
-                raceState.phase === 'finished'
-                  ? raceState.racers.map((r, idx) => ({
-                    slot: idx,
-                    racerId: r.profile.id,
-                    rank: r.rank,
-                    completedLaps: r.completedLaps,
-                    currentLap: r.currentLap,
-                    finished: r.finished,
-                    finishTime: r.finishTime,
-                    dnf: r.dnf,
-                  }))
-                  : curMatch.standings,
-            });
-          }
-        }
-      }
-    }
-
-    const player = getPlayerEntry(raceState);
 
     if ((player.finished || raceState.phase === 'finished') && topScreen !== 'RESULTS') {
       if (topScreen === 'PAUSE' || topScreen === 'SETTINGS') {
@@ -2417,7 +1273,7 @@ sceneManager.start((dt, elapsed) => {
         prevCountdownCeil = ceil;
         audioEngine.playCountdownBeep(false);
       }
-    } else if (raceState.phase === 'racing' && prevRacePhase === 'countdown') {
+    } else if (raceState.phase === 'racing' && prevRacePhaseBeforeStep === 'countdown') {
       audioEngine.playCountdownBeep(true);
     }
 
@@ -2505,144 +1361,45 @@ sceneManager.start((dt, elapsed) => {
       }
     }
 
-    for (let i = recentHostBlinks.length - 1; i >= 0; i--) {
-      recentHostBlinks[i].ttl -= dt;
-      if (recentHostBlinks[i].ttl <= 0) {
-        recentHostBlinks.splice(i, 1);
-      }
-    }
-
-    if (netRole !== 'offline' && netSync.shouldSendLocalPose(nowMs)) {
-      const localPlayer = getPlayerEntry(raceState);
-      const seq = netSync.nextLocalSeq();
-      const poseMsg = serializeKartPose(
-        raceState.playerSlot,
-        seq,
-        localPlayer.kart,
-        localPlayer.currentLap,
-        localPlayer.nextCheckpoint,
-      );
-      roomManager.sendKartPose(poseMsg);
-
-      if (netRole === 'host') {
-        updateRankings(raceState);
-        const snap: WorldSnapMsg = {
-          seq: ++worldSnapSeq,
-          phase: raceState.phase,
-          countdownTimer: Number(raceState.countdownTimer.toFixed(3)),
-          goBannerTimer: Number(raceState.goBannerTimer.toFixed(3)),
-          raceElapsed: Number(raceState.raceElapsed.toFixed(3)),
-          finishCountdown:
-            raceState.finishCountdown !== null
-              ? Number(raceState.finishCountdown.toFixed(2))
-              : null,
-          bots: raceState.racers
-            .map((r, idx) => ({ r, idx }))
-            .filter(({ r }) => r.isBot)
-            .map(({ r, idx }) =>
-              serializeKartPose(
-                idx,
-                worldSnapSeq,
-                r.kart,
-                r.currentLap,
-                r.nextCheckpoint,
-              ),
-            ),
-          orbs: raceState.skillWorld.orbs.map((o) => ({
-            id: o.id,
-            ownerId: o.ownerId,
-            targetId: o.targetId,
-            s: Number(o.s.toFixed(2)),
-            lat: Number(o.lateralOffset.toFixed(2)),
-            x: Number(o.position.x.toFixed(2)),
-            y: Number(o.position.y.toFixed(2)),
-            z: Number(o.position.z.toFixed(2)),
-            life: Number(o.remainingLife.toFixed(2)),
-          })),
-          mines: raceState.skillWorld.mines.map((m) => ({
-            id: m.id,
-            ownerId: m.ownerId,
-            s: Number(m.s.toFixed(2)),
-            lat: Number(m.lateralOffset.toFixed(2)),
-            x: Number(m.position.x.toFixed(2)),
-            y: Number(m.position.y.toFixed(2)),
-            z: Number(m.position.z.toFixed(2)),
-            life: Number(m.remainingLife.toFixed(2)),
-          })),
-          pulses: raceState.skillWorld.pulses.map((p) => ({
-            id: p.id,
-            x: Number(p.center.x.toFixed(2)),
-            y: Number(p.center.y.toFixed(2)),
-            z: Number(p.center.z.toFixed(2)),
-            radius: Number(p.radius.toFixed(2)),
-            maxRadius: p.maxRadius,
-            life: Number(p.remainingLife.toFixed(2)),
-            maxLife: p.maxLife,
-            colorHex: p.colorHex,
-          })),
-          blinks: recentHostBlinks.map((b) => ({
-            id: b.id,
-            x0: b.x0,
-            y0: b.y0,
-            z0: b.z0,
-            x1: b.x1,
-            y1: b.y1,
-            z1: b.z1,
-            colorHex: b.colorHex,
-          })),
-          standings: raceState.racers.map((r, idx) => ({
-            slot: idx,
-            racerId: r.profile.id,
-            rank: r.rank,
-            completedLaps: r.completedLaps,
-            currentLap: r.currentLap,
-            finished: r.finished,
-            finishTime: r.finishTime !== null ? Number(r.finishTime.toFixed(3)) : null,
-            dnf: r.dnf,
-          })),
-          cooldowns: raceState.racers.map((r) => Number(r.kart.skillCooldown.toFixed(2))),
-        };
-        roomManager.sendWorldSnap(snap);
-      }
+    if (touchControls.isVisible()) {
+      const skillDef = SKILL_BY_RACER_ID[player.profile.id];
+      const lockRem = getSkillStartLockRemaining(raceState);
+      const isLocked =
+        (raceState.phase === 'countdown' || raceState.phase === 'racing') &&
+        lockRem > 0;
+      const cd = player.kart.skillCooldown;
+      const isReady = !isLocked && cd <= 0;
+      const badgeText = isLocked
+        ? lockRem <= RACE_START_SKILL_LOCK_SECONDS
+          ? `${lockRem.toFixed(1)}S`
+          : 'LOCK'
+        : isReady
+          ? 'SKILL'
+          : `${cd.toFixed(1)}S`;
+      touchControls.syncSkillState({
+        visible: raceState.skillsEnabled,
+        locked: isLocked,
+        ready: isReady,
+        badgeText,
+        accentCss: skillDef?.accentCss ?? '#fbbf24',
+        iconSvg: skillDef ? getSkillIconSvg(skillDef.id, 20) : '',
+      });
     }
   } else {
     audioEngine.silenceContinuous();
   }
 
-  if (!isSoloPaused) {
+  if (!isSoloPaused && !simBlocked) {
     particlePool.update(dt);
     builtTrack.update(elapsed, sceneManager.camera.position);
   }
 
-  const alpha = isSoloPaused ? 0 : simAccumulator / SIM_FIXED_DT;
+  const alpha = isSoloPaused || simBlocked ? 0 : simAccumulator / SIM_FIXED_DT;
   for (let idx = 0; idx < raceState.racers.length; idx++) {
     const racer = raceState.racers[idx];
     const view = kartViews.get(racer.profile.id);
     if (!view) continue;
-
-    let pose: KartPose;
-    if (racer.isRemoteHuman) {
-      const sampled = netSync.sampleRemotePose(idx, nowMs);
-      if (sampled) {
-        pose = sampled.pose;
-        racer.kart.steerVisual = sampled.meta.steer;
-        racer.kart.wheelSpin += (sampled.meta.speed * dt) / 0.28;
-        racer.kart.driftTier = sampled.meta.driftTier;
-        racer.kart.isDrifting = sampled.meta.isDrifting;
-        racer.kart.boostTimer = sampled.meta.boostTimer;
-        racer.kart.dashTimer = sampled.meta.dashTimer;
-        racer.kart.shieldTimer = sampled.meta.shieldTimer;
-        racer.kart.spinoutTimer = sampled.meta.spinoutTimer;
-        racer.kart.spinoutVisualAngle = sampled.meta.spinoutVisualAngle;
-        racer.kart.pose.position = { ...pose.position };
-        racer.kart.pose.yaw = pose.yaw;
-      } else {
-        pose = interpolateKartPose(racer.kart, alpha);
-      }
-    } else {
-      pose = interpolateKartPose(racer.kart, alpha);
-    }
-
+    const pose = interpolateKartPose(racer.kart, alpha);
     view.sync(pose, racer.kart, elapsed);
   }
   skillViews.sync(raceState.skillWorld, elapsed);
@@ -2655,7 +1412,7 @@ sceneManager.start((dt, elapsed) => {
     playerRenderPose.position.y,
     playerRenderPose.position.z,
   );
-  if (!isSoloPaused) {
+  if (!isSoloPaused && !simBlocked) {
     chaseCamera.update(
       playerRenderPose,
       player.kart.speed,
@@ -2664,12 +1421,12 @@ sceneManager.start((dt, elapsed) => {
     );
   }
 
-  raceHud.update(raceState, isSoloPaused ? 0 : dt, activeTournament);
+  raceHud.update(raceState, isSoloPaused || simBlocked ? 0 : dt, activeTournament);
   debugHud.update({
     dt,
     renderer: sceneManager.renderer,
     race: raceState,
     input,
-    netStats: roomManager.getRateStats(nowMs),
+    netStats: OFFLINE_NET_STATS,
   });
 });

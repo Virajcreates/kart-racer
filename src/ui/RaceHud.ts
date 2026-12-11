@@ -153,6 +153,7 @@ export class RaceHud {
 
   private netRole: NetRole = 'offline';
   private humanCount = 1;
+  private touchMode = false;
 
   constructor(
     container: HTMLElement,
@@ -321,19 +322,25 @@ export class RaceHud {
     this.resultsOverlayEl.style.display = 'none';
     this.resultsOverlayEl.innerHTML = `
       <div class="arcade-sheet results-card">
-        <div class="sheet-checker" aria-hidden="true"></div>
-        <div class="results-sub" id="results-sub">3-LAP GRAND PRIX FINISH</div>
-        <h2 class="results-title" id="results-title">1ST PLACE!</h2>
-        <div class="results-countdown-pill" id="results-countdown-pill" style="display:none"></div>
-        <div class="results-table" id="results-body"></div>
-        <div class="results-f1-wrap" id="results-f1-wrap" style="display:none"></div>
-        <div class="results-guest-wait" id="results-guest-wait" style="display:none"></div>
-        <div class="results-actions">
-          <button type="button" class="gp-hero-btn is-champ" id="results-next-round" style="display:none"><span>NEXT ROUND</span></button>
-          <button type="button" class="gp-hero-btn is-champ" id="results-new-champ" style="display:none"><span>${UI_ICONS.trophy} NEW CHAMPIONSHIP</span></button>
-          <button type="button" class="gp-hero-btn" id="results-restart"><span>RACE AGAIN <kbd>R</kbd></span></button>
-          <button type="button" class="gp-action-btn is-cyan" id="results-change"><span>CHANGE RACER</span></button>
-          <button type="button" class="gp-action-btn" id="results-exit"><span>TITLE SCREEN</span></button>
+        <div class="results-header">
+          <div class="sheet-checker" aria-hidden="true"></div>
+          <div class="results-sub" id="results-sub">3-LAP GRAND PRIX FINISH</div>
+          <h2 class="results-title" id="results-title">1ST PLACE!</h2>
+          <div class="results-countdown-pill" id="results-countdown-pill" style="display:none"></div>
+        </div>
+        <div class="results-scroll">
+          <div class="results-table" id="results-body"></div>
+          <div class="results-f1-wrap" id="results-f1-wrap" style="display:none"></div>
+        </div>
+        <div class="results-footer">
+          <div class="results-guest-wait" id="results-guest-wait" style="display:none"></div>
+          <div class="results-actions">
+            <button type="button" class="gp-hero-btn is-champ" id="results-next-round" style="display:none"><span>NEXT ROUND</span></button>
+            <button type="button" class="gp-hero-btn is-champ" id="results-new-champ" style="display:none"><span>${UI_ICONS.trophy} NEW CHAMPIONSHIP</span></button>
+            <button type="button" class="gp-hero-btn" id="results-restart"><span>RACE AGAIN <kbd class="hint-desktop">R</kbd></span></button>
+            <button type="button" class="gp-action-btn is-cyan" id="results-change"><span>CHANGE RACER</span></button>
+            <button type="button" class="gp-action-btn" id="results-exit"><span>TITLE SCREEN</span></button>
+          </div>
         </div>
       </div>
     `;
@@ -412,6 +419,12 @@ export class RaceHud {
       this.speedLinesEl.style.opacity = '0';
       this.hitFlashEl.style.opacity = '0';
     }
+  }
+
+  public setTouchMode(enabled: boolean): void {
+    if (this.touchMode === enabled) return;
+    this.touchMode = enabled;
+    this.lastSkillSubHtml = '';
   }
 
   public showMuteToast(muted: boolean): void {
@@ -516,7 +529,7 @@ export class RaceHud {
     this.humanCount = humanCount;
     if (role === 'offline') {
       this.netPillEl.innerHTML = isTournament
-        ? '<span>F1 CHAMPIONSHIP</span>'
+        ? '<span>WORLD GP CHAMPIONSHIP</span>'
         : '<span>SOLO GRAND PRIX</span>';
       this.netPillEl.dataset.role = isTournament ? 'champ' : 'offline';
     } else {
@@ -1011,7 +1024,9 @@ export class RaceHud {
                 : 'SHIELD ACTIVE!';
         } else if (ready) {
           nextBadgeText = 'READY';
-          nextSubHtml = '<kbd>SHIFT</kbd> / <kbd>E</kbd> READY!';
+          nextSubHtml = this.touchMode
+            ? 'TAP SKILL READY!'
+            : '<kbd>SHIFT</kbd> / <kbd>E</kbd> READY!';
         } else {
           nextBadgeText = `${cd.toFixed(1)}S`;
           nextSubHtml = 'RECHARGING...';
@@ -1207,11 +1222,10 @@ export class RaceHud {
 
       const waitingOnline = state.isOnlineMatch && state.phase !== 'finished';
       const nextCountdownText = waitingOnline
-        ? `FINISHING IN ${
-            state.finishCountdown !== null
-              ? Math.max(0, Math.ceil(state.finishCountdown))
-              : 15
-          }S — FRIENDS STILL ON TRACK`
+        ? `FINISHING IN ${state.finishCountdown !== null
+          ? Math.max(0, Math.ceil(state.finishCountdown))
+          : 15
+        }S — FRIENDS STILL ON TRACK`
         : '';
       if (nextCountdownText !== this.lastResultsCountdown) {
         this.lastResultsCountdown = nextCountdownText;
@@ -1275,9 +1289,8 @@ export class RaceHud {
     const isGuest = this.netRole === 'guest';
     const isHost = this.netRole === 'host';
 
-    const modeKey = `${this.netRole}:${isOnline ? 1 : 0}:${
-      complete ? 'f1-final' : `f1-round-${tournament.currentRoundIndex}`
-    }`;
+    const modeKey = `${this.netRole}:${isOnline ? 1 : 0}:${complete ? 'f1-final' : `f1-round-${tournament.currentRoundIndex}`
+      }`;
     if (this.lastResultsModeKey !== modeKey) {
       this.lastResultsModeKey = modeKey;
       this.resultsCardEl.classList.add('is-f1');
@@ -1311,11 +1324,10 @@ export class RaceHud {
 
     const waitingOnline = isOnline && state.phase !== 'finished';
     const nextCountdownText = waitingOnline
-      ? `FINISHING IN ${
-          state.finishCountdown !== null
-            ? Math.max(0, Math.ceil(state.finishCountdown))
-            : 15
-        }S — FRIENDS STILL ON TRACK`
+      ? `FINISHING IN ${state.finishCountdown !== null
+        ? Math.max(0, Math.ceil(state.finishCountdown))
+        : 15
+      }S — FRIENDS STILL ON TRACK`
       : '';
     if (nextCountdownText !== this.lastResultsCountdown) {
       this.lastResultsCountdown = nextCountdownText;
@@ -1353,14 +1365,14 @@ export class RaceHud {
     if (complete) {
       const playerIdx = tournament.standings.findIndex((s) => s.isPlayer);
       const champRank = playerIdx >= 0 ? playerIdx + 1 : 1;
-      const nextSub = `${isOnline ? 'ONLINE ' : ''}F1 WORLD CHAMPIONSHIP FINAL STANDINGS • ${rulesLabel}`;
+      const nextSub = `${isOnline ? 'ONLINE ' : ''}WORLD GP CHAMPIONSHIP FINAL STANDINGS • ${rulesLabel}`;
       if (nextSub !== this.lastResultsSub) {
         this.lastResultsSub = nextSub;
         this.resultsSubEl.textContent = nextSub;
       }
       const nextTitle =
         champRank === 1
-          ? 'WORLD CHAMPION!'
+          ? 'WORLD GP CHAMPION!'
           : `${formatOrdinal(champRank)} IN CHAMPIONSHIP`;
       if (nextTitle !== this.lastResultsTitle) {
         this.lastResultsTitle = nextTitle;
@@ -1431,41 +1443,41 @@ export class RaceHud {
     const roundResults: RoundDriverResult[] = tournament.roundRecorded
       ? tournament.lastRoundResults
       : snapshotRoundStandings(state).map((entry) => {
-          const basePoints = pointsTable[entry.rank - 1] ?? 0;
-          const fastestLapPoints = entry.gotFastestLap ? FASTEST_LAP_BONUS : 0;
-          return {
-            ...entry,
-            basePoints,
-            fastestLapPoints,
-            pointsEarned: basePoints + fastestLapPoints,
-          };
-        });
+        const basePoints = pointsTable[entry.rank - 1] ?? 0;
+        const fastestLapPoints = entry.gotFastestLap ? FASTEST_LAP_BONUS : 0;
+        return {
+          ...entry,
+          basePoints,
+          fastestLapPoints,
+          pointsEarned: basePoints + fastestLapPoints,
+        };
+      });
 
     const liveStandings: TournamentDriverStanding[] = tournament.roundRecorded
       ? tournament.standings
       : sortTournamentStandings(
-          tournament.standings.map((d) => {
-            const rr =
-              roundResults.find((x) => x.slot === d.seatIndex) ??
-              roundResults.find((x) => x.characterId === d.characterId);
-            const deltaPts = rr?.pointsEarned ?? 0;
-            const winInc = rr && rr.rank === 1 ? 1 : 0;
-            const podInc = rr && rr.rank <= 3 ? 1 : 0;
-            const flInc = rr && rr.gotFastestLap ? 1 : 0;
-            return {
-              ...d,
-              points: d.points + deltaPts,
-              lastRoundPoints: deltaPts,
-              lastRoundRank: rr?.rank ?? d.lastRoundRank,
-              gotFastestLapThisRound: rr?.gotFastestLap ?? false,
-              wins: d.wins + winInc,
-              podiums: d.podiums + podInc,
-              fastestLaps: d.fastestLaps + flInc,
-              totalRaceTime: d.totalRaceTime + (rr?.finishTime ?? 0),
-              roundRanks: rr ? [...d.roundRanks, rr.rank] : [...d.roundRanks],
-            };
-          }),
-        );
+        tournament.standings.map((d) => {
+          const rr =
+            roundResults.find((x) => x.slot === d.seatIndex) ??
+            roundResults.find((x) => x.characterId === d.characterId);
+          const deltaPts = rr?.pointsEarned ?? 0;
+          const winInc = rr && rr.rank === 1 ? 1 : 0;
+          const podInc = rr && rr.rank <= 3 ? 1 : 0;
+          const flInc = rr && rr.gotFastestLap ? 1 : 0;
+          return {
+            ...d,
+            points: d.points + deltaPts,
+            lastRoundPoints: deltaPts,
+            lastRoundRank: rr?.rank ?? d.lastRoundRank,
+            gotFastestLapThisRound: rr?.gotFastestLap ?? false,
+            wins: d.wins + winInc,
+            podiums: d.podiums + podInc,
+            fastestLaps: d.fastestLaps + flInc,
+            totalRaceTime: d.totalRaceTime + (rr?.finishTime ?? 0),
+            roundRanks: rr ? [...d.roundRanks, rr.rank] : [...d.roundRanks],
+          };
+        }),
+      );
 
     const playerRound = roundResults.find((r) => r.isPlayer);
     const pRank = playerRound?.rank ?? 1;
@@ -1549,7 +1561,7 @@ export class RaceHud {
           </section>
           <section class="f1-panel f1-standings-panel">
             <div class="f1-panel-head">
-              <span>F1 DRIVER STANDINGS</span>
+              <span>GP STANDINGS</span>
               <span>W &bull; &Delta; &bull; PTS &bull; GAP</span>
             </div>
             <div class="f1-list">${standingRowsHtml}</div>

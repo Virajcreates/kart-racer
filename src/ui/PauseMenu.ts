@@ -54,7 +54,7 @@ export class PauseMenu implements GameScreen {
             <div class="sheet-checker" aria-hidden="true"></div>
             <h2 class="sheet-title">${UI_ICONS.pause} RACE PAUSED</h2>
           </div>
-          <span class="pause-esc-hint"><kbd>ESC</kbd> RESUME</span>
+          <span class="pause-esc-hint hint-desktop"><kbd>ESC</kbd> RESUME</span>
         </header>
 
         <div class="pause-status-pill" id="pause-status-pill">SOLO SIMULATION PAUSED</div>
@@ -141,7 +141,7 @@ export class PauseMenu implements GameScreen {
         : 'ONLINE MATCH LIVE — NETWORK SYNC ACTIVE';
       this.statusBannerEl.classList.add('is-live');
     } else if (isOfflineTournament) {
-      this.statusBannerEl.textContent = 'F1 CHAMPIONSHIP PAUSED';
+      this.statusBannerEl.textContent = 'GRAND PRIX PAUSED';
       this.statusBannerEl.classList.remove('is-live');
     } else {
       this.statusBannerEl.textContent = 'SOLO SIMULATION PAUSED';
