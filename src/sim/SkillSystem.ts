@@ -191,6 +191,7 @@ export interface SkillActivationContext {
   readonly phase?: 'countdown' | 'racing' | 'finished';
   readonly raceElapsed?: number;
   readonly ignoreStartLock?: boolean;
+  readonly skillsEnabled?: boolean;
 }
 
 export function tryActivateSkill(
@@ -200,6 +201,9 @@ export function tryActivateSkill(
   track: TrackData,
   context?: SkillActivationContext,
 ): boolean {
+  if (context?.skillsEnabled === false) {
+    return false;
+  }
   if (!context?.ignoreStartLock) {
     if (context?.phase && context.phase !== 'racing') {
       return false;

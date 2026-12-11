@@ -73,6 +73,16 @@ import {
   updateRankings,
 } from './sim/RaceSim.ts';
 import { tryActivateSkill, type SkillEvent } from './sim/SkillSystem.ts';
+import {
+  advanceToNextRound,
+  createTournamentState,
+  getCurrentTournamentTrack,
+  getNextRoundGridOrder,
+  isTournamentComplete,
+  recordRoundResult,
+  type TournamentRuleset,
+  type TournamentState,
+} from './sim/TournamentSim.ts';
 import { createTrack } from './sim/TrackMath.ts';
 import { CharacterSelect } from './ui/CharacterSelect.ts';
 import { DebugHud } from './ui/DebugHud.ts';
@@ -83,6 +93,7 @@ import { RaceHud } from './ui/RaceHud.ts';
 import { ScreenManager, type GameScreen } from './ui/ScreenManager.ts';
 import { SettingsModal } from './ui/SettingsModal.ts';
 import { TitleScreen } from './ui/TitleScreen.ts';
+import { TournamentSetup } from './ui/TournamentSetup.ts';
 
 const appRoot = document.querySelector<HTMLDivElement>('#app');
 if (!appRoot) {
@@ -167,6 +178,8 @@ let chaosState: ChaosShowcaseState | null = null;
 let chaosVisitCount = 0;
 let showcaseSlot = 0;
 let selectedSoloCharacter: CharacterId = 'apex';
+let activeTournament: TournamentState | null = null;
+let championshipFanfarePlayed = false;
 let syncingAudioSettings = false;
 let lastKnownMuted = initialSettings.muted;
 
@@ -216,6 +229,7 @@ function switchActiveTrack(nextTrackId: TrackId): void {
 
   track = createTrack(nextTrackId);
   builtTrack = buildTrackScene(track, propLoader);
+  builtTrack.setEnergyPadsVisible(raceState.skillsEnabled);
   sceneManager.scene.add(builtTrack.group);
   sceneManager.applyEnvironmentTheme(track.id);
   raceHud.setTrack(track);
@@ -228,10 +242,14 @@ function switchActiveTrack(nextTrackId: TrackId): void {
 }
 
 function enterChaosAttractMode(): void {
+  activeTournament = null;
+  championshipFanfarePlayed = false;
   switchActiveTrack('sunset_circuit');
   chaosVisitCount += 1;
   skillViews.clearTransientVfx();
   chaosState = createChaosShowcaseState(raceState, 1337 + chaosVisitCount * 37, ALL_CHARACTERS);
+  raceState.skillsEnabled = true;
+  builtTrack.setEnergyPadsVisible(true);
   syncActiveKartViewVisibility();
   resetAudioTrackers();
   simAccumulator = 0;
@@ -253,10 +271,76 @@ function enterGridShowcase(slotOrChar: number | CharacterId, explicitLineup?: Li
     showcaseSlot = Math.max(0, Math.min(lineup.length - 1, slotOrChar));
     resetRace(raceState, showcaseSlot, track, lineup);
   }
+  builtTrack.setEnergyPadsVisible(true);
   syncActiveKartViewVisibility();
   resetAudioTrackers();
   simAccumulator = 0;
   skillViews.sync(raceState.skillWorld, 0);
+}
+
+function launchCurrentTournamentRound(): void {
+  if (!activeTournament) return;
+  chaosState = null;
+  skillViews.clearTransientVfx();
+  const roundSpec = getCurrentTournamentTrack(activeTournament);
+  switchActiveTrack(roundSpec.trackId);
+  const gridOrder = getNextRoundGridOrder(activeTournament);
+  const playerSlot = Math.max(0, gridOrder.indexOf(activeTournament.playerCharacter));
+  const skillsOn = activeTournament.ruleset === 'skills';
+  resetRace(raceState, playerSlot, track, gridOrder, {
+    skillsEnabled: skillsOn,
+    gridOrder,
+  });
+  builtTrack.setEnergyPadsVisible(skillsOn);
+  syncActiveKartViewVisibility();
+  netSync.reset();
+  raceHud.reset();
+  resetAudioTrackers();
+  championshipFanfarePlayed = false;
+  raceHud.setNetworkStatus('offline', 1, true);
+  pauseMenu.setNetRole('offline', true);
+  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
+  simAccumulator = 0;
+  screenManager.resetTo('RACING');
+}
+
+function startNewChampionship(
+  playerChar: CharacterId,
+  ruleset: TournamentRuleset,
+): void {
+  selectedSoloCharacter = playerChar;
+  activeTournament = createTournamentState(playerChar, ruleset);
+  launchCurrentTournamentRound();
+}
+
+function handleTournamentNextRoundAction(): void {
+  if (!activeTournament) return;
+  if (!activeTournament.roundRecorded) {
+    recordRoundResult(activeTournament, raceState);
+  }
+  if (advanceToNextRound(activeTournament)) {
+    audioEngine.playUiConfirm();
+    launchCurrentTournamentRound();
+  } else {
+    audioEngine.playUiConfirm();
+    if (!championshipFanfarePlayed) {
+      championshipFanfarePlayed = true;
+      const champRank = activeTournament.standings.findIndex((s) => s.isPlayer) + 1;
+      audioEngine.playChampionshipFanfare(champRank === 1);
+    }
+    raceHud.update(raceState, 0, activeTournament);
+  }
+}
+
+function openTournamentSetupScreen(): void {
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  switchActiveTrack('sunset_circuit');
+  enterGridShowcase(tournamentSetup.getSelectedCharacter());
+  netSync.reset();
+  raceHud.reset();
+  screenManager.resetTo('TITLE');
+  screenManager.push('TOURNAMENT_SETUP');
 }
 
 const raceHud = new RaceHud(
@@ -265,7 +349,11 @@ const raceHud = new RaceHud(
   () => {
     const role = roomManager.getRole();
     if (role === 'offline') {
-      restartSoloRace();
+      if (activeTournament) {
+        launchCurrentTournamentRound();
+      } else {
+        restartSoloRace();
+      }
     } else if (role === 'host') {
       void startOnlineRaceFromHost();
     }
@@ -282,6 +370,12 @@ const raceHud = new RaceHud(
   },
   () => {
     exitSoloToTitle();
+  },
+  () => {
+    handleTournamentNextRoundAction();
+  },
+  () => {
+    openTournamentSetupScreen();
   },
 );
 
@@ -321,9 +415,14 @@ const screenManager = new ScreenManager((top) => {
 
   if (isChaosScreen && !chaosState) {
     enterChaosAttractMode();
-  } else if ((top === 'SOLO_SETUP' || top === 'ONLINE_LOBBY') && chaosState) {
+  } else if (
+    (top === 'SOLO_SETUP' || top === 'TOURNAMENT_SETUP' || top === 'ONLINE_LOBBY') &&
+    chaosState
+  ) {
     if (top === 'SOLO_SETUP') {
       enterGridShowcase(charSelect.getSelectedCharacter());
+    } else if (top === 'TOURNAMENT_SETUP') {
+      enterGridShowcase(tournamentSetup.getSelectedCharacter());
     } else {
       enterGridShowcase(showcaseSlot);
     }
@@ -332,10 +431,18 @@ const screenManager = new ScreenManager((top) => {
 
 const titleScreen = new TitleScreen(appRoot, audioEngine, {
   onPlayGame: () => {
+    activeTournament = null;
     enterGridShowcase(charSelect.getSelectedCharacter());
     screenManager.push('SOLO_SETUP');
   },
+  onChampionship: () => {
+    activeTournament = null;
+    switchActiveTrack('sunset_circuit');
+    enterGridShowcase(tournamentSetup.getSelectedCharacter());
+    screenManager.push('TOURNAMENT_SETUP');
+  },
   onMultiplayer: () => {
+    activeTournament = null;
     enterGridShowcase(0, DEFAULT_LINEUP);
     lobbyUI.showMenu();
     screenManager.push('ONLINE_LOBBY');
@@ -347,6 +454,24 @@ const titleScreen = new TitleScreen(appRoot, audioEngine, {
     screenManager.push('SETTINGS');
   },
 });
+
+const tournamentSetup = new TournamentSetup(
+  appRoot,
+  selectedSoloCharacter,
+  audioEngine,
+  {
+    onSelectCharacter: (characterId) => {
+      selectedSoloCharacter = characterId;
+      enterGridShowcase(characterId);
+    },
+    onStartChampionship: (characterId, ruleset) => {
+      startNewChampionship(characterId, ruleset);
+    },
+    onBack: () => {
+      screenManager.pop();
+    },
+  },
+);
 
 const howToPlayModal = new HowToPlayModal(appRoot, audioEngine, () => {
   screenManager.pop();
@@ -457,13 +582,14 @@ screenManager.register(howToPlayModal);
 screenManager.register(settingsModal);
 screenManager.register(pauseMenu);
 screenManager.register(charSelect);
+screenManager.register(tournamentSetup);
 screenManager.register(lobbyUI);
 screenManager.register(racingScreen);
 screenManager.register(resultsScreen);
 
 screenManager.setPauseHandler(() => {
   if (raceState.phase === 'finished') return;
-  pauseMenu.setNetRole(roomManager.getRole());
+  pauseMenu.setNetRole(roomManager.getRole(), activeTournament !== null);
   audioEngine.playUiToggle();
   if (roomManager.getRole() === 'offline') {
     audioEngine.silenceContinuous();
@@ -1312,23 +1438,28 @@ roomManager.setCallbacks({
 
 function restartSoloRace(nextChar?: CharacterId): void {
   chaosState = null;
+  activeTournament = null;
+  championshipFanfarePlayed = false;
   skillViews.clearTransientVfx();
   const charId = nextChar ?? selectedSoloCharacter;
   selectedSoloCharacter = charId;
   const lineup = buildSoloLineup(charId);
-  resetRace(raceState, 0, track, lineup);
+  resetRace(raceState, 0, track, lineup, { skillsEnabled: true });
+  builtTrack.setEnergyPadsVisible(true);
   syncActiveKartViewVisibility();
   netSync.reset();
   raceHud.reset();
   resetAudioTrackers();
-  raceHud.setNetworkStatus('offline', 1);
-  pauseMenu.setNetRole('offline');
+  raceHud.setNetworkStatus('offline', 1, false);
+  pauseMenu.setNetRole('offline', false);
   chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
   simAccumulator = 0;
   screenManager.resetTo('RACING');
 }
 
 function openSoloCharSelect(): void {
+  activeTournament = null;
+  championshipFanfarePlayed = false;
   enterGridShowcase(charSelect.getSelectedCharacter());
   netSync.reset();
   raceHud.reset();
@@ -1337,9 +1468,13 @@ function openSoloCharSelect(): void {
 }
 
 function exitSoloToTitle(): void {
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  raceState.skillsEnabled = true;
+  builtTrack.setEnergyPadsVisible(true);
   netSync.reset();
   raceHud.reset();
-  pauseMenu.setNetRole('offline');
+  pauseMenu.setNetRole('offline', false);
   screenManager.resetTo('TITLE');
 }
 
@@ -1515,38 +1650,38 @@ function emitKartParticles(): void {
       }
     }
 
-    if (track.id === 'temple_canopy' && Math.abs(k.speed) > 6 && pos.y < 1.35) {
+    if (track.id === 'temple_canopy' && Math.abs(k.speed) > 8 && pos.y < 1.35) {
       for (const side of [-1, 1] as const) {
-        const rx = pos.x + right.x * side * 0.78 - fwd.x * 0.92;
-        const ry = pos.y + 0.16;
-        const rz = pos.z + right.z * side * 0.78 - fwd.z * 0.92;
-        // Frothy white-cyan mist plume
+        const rx = pos.x + right.x * side * 0.74 - fwd.x * 0.92;
+        const ry = pos.y + 0.12;
+        const rz = pos.z + right.z * side * 0.74 - fwd.z * 0.92;
+        // Crisp translucent water spray mist plume
         particlePool.spawn(
-          rx + (Math.random() - 0.5) * 0.2,
-          ry + 0.06,
-          rz + (Math.random() - 0.5) * 0.2,
-          -fwd.x * 4.2 + right.x * side * (2.4 + Math.random() * 1.8),
-          2.2 + Math.random() * 2.0,
-          -fwd.z * 4.2 + right.z * side * (2.4 + Math.random() * 1.8),
+          rx + (Math.random() - 0.5) * 0.14,
+          ry + 0.04,
+          rz + (Math.random() - 0.5) * 0.14,
+          -fwd.x * 4.6 + right.x * side * (1.8 + Math.random() * 1.3),
+          1.4 + Math.random() * 1.4,
+          -fwd.z * 4.6 + right.z * side * (1.8 + Math.random() * 1.3),
           0xe0f2fe,
-          1.05,
-          1.6,
           0.34,
-          -8.5,
+          0.05,
+          0.22,
+          -7.5,
         );
-        // Heavier aqua rooster-tail droplets arcing behind rear tires
+        // Fine aqua water droplets arcing behind rear tires
         particlePool.spawn(
-          rx + (Math.random() - 0.5) * 0.18,
+          rx + (Math.random() - 0.5) * 0.14,
           ry,
-          rz + (Math.random() - 0.5) * 0.18,
-          -fwd.x * 5.2 + right.x * side * (1.8 + Math.random() * 2.2),
-          3.2 + Math.random() * 2.4,
-          -fwd.z * 5.2 + right.z * side * (1.8 + Math.random() * 2.2),
+          rz + (Math.random() - 0.5) * 0.14,
+          -fwd.x * 5.2 + right.x * side * (1.4 + Math.random() * 1.5),
+          2.0 + Math.random() * 1.6,
+          -fwd.z * 5.2 + right.z * side * (1.4 + Math.random() * 1.5),
           0x22d3ee,
-          0.82,
-          0.18,
-          0.4,
-          -14.5,
+          0.26,
+          0.04,
+          0.24,
+          -12.5,
         );
       }
     } else if (
@@ -1725,11 +1860,15 @@ sceneManager.start((dt, elapsed) => {
   // 3. Active Race / Pause / Results Mode
   const allowDrivingInput = topScreen === 'RACING';
   if (
-    (allowDrivingInput || (topScreen === 'RESULTS' && netRole === 'offline')) &&
+    (allowDrivingInput || (topScreen === 'RESULTS' && netRole === 'offline' && !activeTournament)) &&
     inputSampler.consumeResetPressed()
   ) {
     if (netRole === 'offline') {
-      restartSoloRace();
+      if (activeTournament) {
+        launchCurrentTournamentRound();
+      } else {
+        restartSoloRace();
+      }
     } else if (netRole === 'host') {
       void startOnlineRaceFromHost();
     }
@@ -1808,6 +1947,19 @@ sceneManager.start((dt, elapsed) => {
     }
 
     const player = getPlayerEntry(raceState);
+    if (
+      activeTournament &&
+      !activeTournament.roundRecorded &&
+      raceState.phase === 'finished'
+    ) {
+      recordRoundResult(activeTournament, raceState);
+      if (isTournamentComplete(activeTournament) && !championshipFanfarePlayed) {
+        championshipFanfarePlayed = true;
+        const champRank = activeTournament.standings.findIndex((s) => s.isPlayer) + 1;
+        audioEngine.playChampionshipFanfare(champRank === 1);
+      }
+    }
+
     if ((player.finished || raceState.phase === 'finished') && topScreen !== 'RESULTS') {
       if (topScreen === 'PAUSE' || topScreen === 'SETTINGS') {
         screenManager.resetTo('RACING');
@@ -1827,6 +1979,7 @@ sceneManager.start((dt, elapsed) => {
 
     const skillStartLockedNow = getSkillStartLockRemaining(raceState) > 0;
     if (
+      raceState.skillsEnabled &&
       !skillUnlockCuePlayed &&
       prevSkillStartLocked &&
       !skillStartLockedNow &&
@@ -1843,7 +1996,9 @@ sceneManager.start((dt, elapsed) => {
         (raceState.phase === 'finished' && prevRacePhase !== 'finished'))
     ) {
       finishFanfarePlayed = true;
-      audioEngine.playFinishFanfare(player.rank === 1 && !player.dnf);
+      if (!(activeTournament && isTournamentComplete(activeTournament))) {
+        audioEngine.playFinishFanfare(player.rank === 1 && !player.dnf);
+      }
     }
     prevPlayerFinished = player.finished;
     prevRacePhase = raceState.phase;
@@ -2065,7 +2220,7 @@ sceneManager.start((dt, elapsed) => {
     );
   }
 
-  raceHud.update(raceState, isSoloPaused ? 0 : dt);
+  raceHud.update(raceState, isSoloPaused ? 0 : dt, activeTournament);
   debugHud.update({
     dt,
     renderer: sceneManager.renderer,

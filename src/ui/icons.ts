@@ -29,4 +29,5 @@ export const UI_ICONS = {
   flag: `<svg ${SVG_BASE}><path d="M5 3v18"/><path d="M5 4h12l-2 4 2 4H5" fill="currentColor" fill-opacity="0.22"/></svg>`,
   pause: `<svg ${SVG_BASE}><rect x="6" y="4" width="4" height="16" fill="currentColor" fill-opacity="0.25"/><rect x="14" y="4" width="4" height="16" fill="currentColor" fill-opacity="0.25"/></svg>`,
   gamepad: `<svg ${SVG_BASE}><rect x="2" y="7" width="20" height="10" rx="3"/><path d="M7 10v4M5 12h4"/><circle cx="16.5" cy="10.5" r="0.8" fill="currentColor"/><circle cx="18.5" cy="12.5" r="0.8" fill="currentColor"/></svg>`,
+  trophy: `<svg ${SVG_BASE}><path d="M7 4h10v6a5 5 0 0 1-10 0V4z" fill="currentColor" fill-opacity="0.24"/><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3M12 15v4M8 21h8"/></svg>`,
 } as const;

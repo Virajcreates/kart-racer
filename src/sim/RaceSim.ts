@@ -68,6 +68,9 @@ export interface RacerEntry {
   finished: boolean;
   finishTime: number | null;
   dnf: boolean;
+  currentLapStartTime: number;
+  lastLapTime: number | null;
+  bestLapTime: number | null;
 }
 
 export interface RaceState {
@@ -78,12 +81,32 @@ export interface RaceState {
   playerSlot: number;
   playerId: string;
   isOnlineMatch: boolean;
+  skillsEnabled: boolean;
   phase: RacePhase;
   countdownTimer: number;
   goBannerTimer: number;
   raceElapsed: number;
   finishCountdown: number | null;
   finishedCount: number;
+  fastestLapSlot: number | null;
+  fastestLapTime: number | null;
+}
+
+export interface RaceCreateOptions {
+  readonly skillsEnabled?: boolean;
+  readonly gridOrder?: readonly CharacterId[];
+}
+
+export interface RoundStandingEntry {
+  readonly slot: number;
+  readonly characterId: CharacterId;
+  readonly name: string;
+  readonly isPlayer: boolean;
+  readonly rank: number;
+  readonly finished: boolean;
+  readonly finishTime: number;
+  readonly bestLapTime: number | null;
+  readonly gotFastestLap: boolean;
 }
 
 export interface OnlineSlotSpec {
@@ -136,10 +159,13 @@ export function createRaceState(
   track: TrackData,
   playerSlot = 0,
   requestedLineup?: LineupTuple,
+  options?: RaceCreateOptions,
 ): RaceState {
-  const targetLen = requestedLineup ? Math.max(4, Math.min(5, requestedLineup.length)) : 4;
-  const lineup = normalizeLineup(requestedLineup, DEFAULT_LINEUP, targetLen);
+  const sourceLineup = options?.gridOrder ?? requestedLineup;
+  const targetLen = sourceLineup ? Math.max(4, Math.min(5, sourceLineup.length)) : 4;
+  const lineup = normalizeLineup(sourceLineup, DEFAULT_LINEUP, targetLen);
   const clampedSlot = Math.max(0, Math.min(lineup.length - 1, playerSlot));
+  const skillsEnabled = options?.skillsEnabled ?? true;
   const racers: RacerEntry[] = lineup.map((characterId, idx) => {
     const profile = RACER_BY_CHARACTER_ID[characterId] ?? RACER_ROSTER[idx];
     const isBot = idx !== clampedSlot;
@@ -162,6 +188,9 @@ export function createRaceState(
       finished: false,
       finishTime: null,
       dnf: false,
+      currentLapStartTime: 0,
+      lastLapTime: null,
+      bestLapTime: null,
     };
   });
 
@@ -173,12 +202,15 @@ export function createRaceState(
     playerSlot: clampedSlot,
     playerId: racers[clampedSlot].profile.id,
     isOnlineMatch: false,
+    skillsEnabled,
     phase: 'countdown',
     countdownTimer: COUNTDOWN_DURATION,
     goBannerTimer: 0,
     raceElapsed: 0,
     finishCountdown: null,
     finishedCount: 0,
+    fastestLapSlot: null,
+    fastestLapTime: null,
   };
 
   updateRankings(state);
@@ -271,26 +303,32 @@ export function resetRace(
   nextPlayerSlot?: number,
   nextTrack?: TrackData,
   nextLineup?: LineupTuple,
+  options?: RaceCreateOptions,
 ): void {
   if (nextTrack) {
     state.track = nextTrack;
   }
   const slot =
     nextPlayerSlot !== undefined ? nextPlayerSlot : state.playerSlot;
-  const lineup = nextLineup
-    ? normalizeLineup(nextLineup, state.lineup, Math.max(4, Math.min(5, nextLineup.length)))
+  const sourceLineup = options?.gridOrder ?? nextLineup;
+  const lineup = sourceLineup
+    ? normalizeLineup(sourceLineup, state.lineup, Math.max(4, Math.min(5, sourceLineup.length)))
     : state.lineup;
-  const fresh = createRaceState(state.track, slot, lineup);
+  const skillsEnabled = options?.skillsEnabled ?? true;
+  const fresh = createRaceState(state.track, slot, lineup, { skillsEnabled });
   state.lineup = fresh.lineup;
   state.playerSlot = fresh.playerSlot;
   state.playerId = fresh.playerId;
   state.isOnlineMatch = false;
+  state.skillsEnabled = fresh.skillsEnabled;
   state.phase = fresh.phase;
   state.countdownTimer = fresh.countdownTimer;
   state.goBannerTimer = fresh.goBannerTimer;
   state.raceElapsed = 0;
   state.finishCountdown = null;
   state.finishedCount = 0;
+  state.fastestLapSlot = null;
+  state.fastestLapTime = null;
   clearSkillWorld(state.skillWorld);
 
   state.racers.splice(0, state.racers.length, ...fresh.racers);
@@ -319,6 +357,18 @@ function checkCheckpointAdvance(
 
   if (prevDist < 0 && currDist >= 0 && latOffset <= cp.halfWidth + 4.0 && vertOffset <= 6.0) {
     if (entry.nextCheckpoint === 0) {
+      const lapTime = Math.max(0.01, state.raceElapsed - entry.currentLapStartTime);
+      entry.lastLapTime = lapTime;
+      entry.currentLapStartTime = state.raceElapsed;
+      if (entry.bestLapTime === null || lapTime < entry.bestLapTime) {
+        entry.bestLapTime = lapTime;
+      }
+      const racerSlot = state.racers.indexOf(entry);
+      if (state.fastestLapTime === null || lapTime < state.fastestLapTime) {
+        state.fastestLapTime = lapTime;
+        state.fastestLapSlot = racerSlot >= 0 ? racerSlot : null;
+      }
+
       entry.completedLaps += 1;
       if (entry.completedLaps >= TOTAL_LAPS) {
         entry.finished = true;
@@ -442,6 +492,76 @@ export function finalizeOnlineDnfRacers(state: RaceState): void {
   state.finishCountdown = 0;
 }
 
+export function snapshotRoundStandings(state: Readonly<RaceState>): RoundStandingEntry[] {
+  const items = state.racers.map((r, slot) => {
+    const prog = r.finished
+      ? TOTAL_LAPS
+      : computeRaceProgress(r.kart, r.completedLaps, r.nextCheckpoint);
+    return {
+      slot,
+      racer: r,
+      progress: prog,
+      hasRealFinish: r.finished && !r.dnf && r.finishTime !== null,
+    };
+  });
+
+  items.sort((a, b) => {
+    if (a.hasRealFinish && b.hasRealFinish) {
+      return (a.racer.finishTime ?? 0) - (b.racer.finishTime ?? 0);
+    }
+    if (a.hasRealFinish) return -1;
+    if (b.hasRealFinish) return 1;
+    return b.progress - a.progress;
+  });
+
+  let fastestSlot = state.fastestLapSlot;
+  if (fastestSlot === null) {
+    let bestTime = Infinity;
+    for (let i = 0; i < state.racers.length; i++) {
+      const bt = state.racers[i].bestLapTime;
+      if (bt !== null && bt < bestTime) {
+        bestTime = bt;
+        fastestSlot = i;
+      }
+    }
+  }
+
+  let runningFinishFloor = Math.max(0.01, state.raceElapsed);
+  for (const it of items) {
+    if (it.hasRealFinish && (it.racer.finishTime ?? 0) > runningFinishFloor) {
+      runningFinishFloor = it.racer.finishTime ?? runningFinishFloor;
+    }
+  }
+
+  return items.map((it, rankIdx) => {
+    const rank = rankIdx + 1;
+    let resolvedFinishTime: number;
+    if (it.hasRealFinish) {
+      resolvedFinishTime = it.racer.finishTime!;
+    } else {
+      const clampedProg = Math.max(0.08, Math.min(TOTAL_LAPS - 0.01, it.progress));
+      const est = Math.max(
+        runningFinishFloor + 0.15,
+        state.raceElapsed * (TOTAL_LAPS / clampedProg),
+      );
+      resolvedFinishTime = Number.isFinite(est) ? est : runningFinishFloor + 1.0;
+      runningFinishFloor = resolvedFinishTime;
+    }
+
+    return {
+      slot: it.slot,
+      characterId: it.racer.profile.characterId,
+      name: it.racer.profile.name,
+      isPlayer: it.racer.profile.id === state.playerId,
+      rank,
+      finished: it.racer.finished,
+      finishTime: resolvedFinishTime,
+      bestLapTime: it.racer.bestLapTime,
+      gotFastestLap: fastestSlot !== null && it.slot === fastestSlot && it.racer.bestLapTime !== null,
+    };
+  });
+}
+
 export function getPlayerEntry(state: RaceState): RacerEntry {
   return state.racers.find((r) => r.profile.id === state.playerId) ?? state.racers[0];
 }
@@ -492,6 +612,8 @@ export function stepRace(
         state.track,
         dt,
         null,
+        state.raceElapsed,
+        false,
       );
       stepKart(
         localPlayer.kart,
@@ -500,6 +622,7 @@ export function stepRace(
         dt,
         DEFAULT_VEHICLE_TUNING,
         false,
+        state.skillsEnabled,
       );
     } else {
       stepKart(
@@ -509,6 +632,7 @@ export function stepRace(
         dt,
         DEFAULT_VEHICLE_TUNING,
         state.phase === 'racing',
+        state.skillsEnabled,
       );
     }
     return;
@@ -542,6 +666,7 @@ export function stepRace(
       }
       // Check energy pad cooldown reduction on Host for remote guest too
       if (
+        state.skillsEnabled &&
         state.raceElapsed >= RACE_START_SKILL_LOCK_SECONDS &&
         r.kart.energyPadLockout <= 0 &&
         r.kart.skillCooldown > 0
@@ -582,6 +707,8 @@ export function stepRace(
         state.track,
         dt,
         null,
+        state.raceElapsed,
+        false,
       );
       input = { ...cruiseInput, drift: false, skill: false };
     } else if (r.isBot) {
@@ -592,19 +719,21 @@ export function stepRace(
         allKarts,
         state.track,
         dt,
-        state.skillWorld,
+        state.skillsEnabled ? state.skillWorld : null,
         state.raceElapsed,
+        state.skillsEnabled,
       );
     } else {
-      input = playerInput;
+      input = state.skillsEnabled ? playerInput : { ...playerInput, skill: false };
     }
 
     const skillJustPressed = input.skill && !r.kart.wasSkillPressed;
     r.kart.wasSkillPressed = input.skill;
-    if (skillJustPressed) {
+    if (state.skillsEnabled && skillJustPressed) {
       tryActivateSkill(state.skillWorld, r, state.racers, state.track, {
         phase: state.phase,
         raceElapsed: state.raceElapsed,
+        skillsEnabled: state.skillsEnabled,
       });
     }
 
@@ -615,12 +744,15 @@ export function stepRace(
       dt,
       DEFAULT_VEHICLE_TUNING,
       state.phase === 'racing' && !r.finished,
+      state.skillsEnabled,
     );
     checkCheckpointAdvance(r, prevPos, r.kart.pose.position, state);
     r.lastCheckpointPos = { ...r.kart.pose.position };
   }
 
-  stepSkills(state.skillWorld, state.racers, state.track, dt);
+  if (state.skillsEnabled) {
+    stepSkills(state.skillWorld, state.racers, state.track, dt);
+  }
   resolveKartCollisions(state.racers);
   updateRankings(state);
 

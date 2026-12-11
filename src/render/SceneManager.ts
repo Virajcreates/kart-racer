@@ -234,7 +234,7 @@ export class SceneManager {
       envScene.add(pSun, pHorizon, pSand);
     } else if (theme === 'temple_canopy') {
       const domeMat = new THREE.MeshBasicMaterial({
-        color: 0x0e2a28,
+        color: 0x4b9991,
         side: THREE.BackSide,
       });
       disposables.push(domeMat);
@@ -244,15 +244,15 @@ export class SceneManager {
       disposables.push(panelGeo);
 
       const sunPanelMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xffd07a).multiplyScalar(2.0),
+        color: new THREE.Color(0xffe9a8).multiplyScalar(2.5),
         side: THREE.DoubleSide,
       });
       const canopyBounceMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0x188f64).multiplyScalar(1.35),
+        color: new THREE.Color(0x75d6bc).multiplyScalar(1.85),
         side: THREE.DoubleSide,
       });
       const mossBounceMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0x10331c).multiplyScalar(0.9),
+        color: new THREE.Color(0x44753d).multiplyScalar(1.15),
         side: THREE.DoubleSide,
       });
       disposables.push(sunPanelMat, canopyBounceMat, mossBounceMat);
@@ -368,7 +368,7 @@ export class SceneManager {
         : theme === 'canyon_mirage'
           ? 0.9
           : theme === 'temple_canopy'
-            ? 0.78
+            ? 0.92
             : theme === 'neo_tokyo_drift'
               ? 1.05
               : 0.85;
@@ -407,19 +407,19 @@ export class SceneManager {
       this.sunLight.color.setHex(0xfff1d6);
       this.sunLight.intensity = 2.65;
     } else if (theme === 'temple_canopy') {
-      const bg = new THREE.Color(0x1c4a40);
+      const bg = new THREE.Color(0x7ab8a4);
       this.scene.background = bg;
-      this.scene.fog = new THREE.Fog(0x1f5246, 85, 290);
-      this.skyUniforms.topColor.value.setHex(0x0b2626);
-      this.skyUniforms.bottomColor.value.setHex(0x265c4d);
-      this.skyUniforms.nebulaColor.value.setHex(0x168068);
-      this.skyUniforms.nebulaStrength.value = 0.28;
+      this.scene.fog = new THREE.Fog(0x7ab8a4, 110, 340);
+      this.skyUniforms.topColor.value.setHex(0x2b6e7d);
+      this.skyUniforms.bottomColor.value.setHex(0xa7d8bf);
+      this.skyUniforms.nebulaColor.value.setHex(0x5aa69e);
+      this.skyUniforms.nebulaStrength.value = 0.26;
 
-      this.hemiLight.color.setHex(0x5eead4);
-      this.hemiLight.groundColor.setHex(0x16331c);
-      this.hemiLight.intensity = 0.86;
-      this.sunLight.color.setHex(0xffe7b8);
-      this.sunLight.intensity = 1.95;
+      this.hemiLight.color.setHex(0xc2f5e9);
+      this.hemiLight.groundColor.setHex(0x3b6337);
+      this.hemiLight.intensity = 1.28;
+      this.sunLight.color.setHex(0xfff2cc);
+      this.sunLight.intensity = 2.45;
     } else if (theme === 'neo_tokyo_drift') {
       const bg = new THREE.Color(0x171636);
       this.scene.background = bg;

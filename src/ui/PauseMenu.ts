@@ -32,6 +32,7 @@ export class PauseMenu implements GameScreen {
   private readonly audio: AudioEngine;
   private readonly callbacks: PauseMenuCallbacks;
   private netRole: NetRole = 'offline';
+  private tournamentMode = false;
 
   constructor(
     container: HTMLElement,
@@ -119,17 +120,26 @@ export class PauseMenu implements GameScreen {
     });
   }
 
-  public setNetRole(role: NetRole): void {
+  public setNetRole(role: NetRole, isTournament = false): void {
     this.netRole = role;
+    this.tournamentMode = isTournament && role === 'offline';
     const isOnline = role !== 'offline';
     this.restartBtn.style.display = isOnline ? 'none' : 'flex';
-    this.changeSetupBtn.style.display = isOnline ? 'none' : 'flex';
+    this.changeSetupBtn.style.display = isOnline || this.tournamentMode ? 'none' : 'flex';
     this.exitBtn.style.display = isOnline ? 'none' : 'flex';
     this.leaveRoomBtn.style.display = isOnline ? 'flex' : 'none';
+
+    const restartLabel = this.restartBtn.querySelector('.rail-label');
+    if (restartLabel) {
+      restartLabel.textContent = this.tournamentMode ? 'RETRY ROUND' : 'RESTART RACE';
+    }
 
     if (isOnline) {
       this.statusBannerEl.textContent = 'ONLINE MATCH LIVE — NETWORK SYNC ACTIVE';
       this.statusBannerEl.classList.add('is-live');
+    } else if (this.tournamentMode) {
+      this.statusBannerEl.textContent = 'F1 CHAMPIONSHIP PAUSED';
+      this.statusBannerEl.classList.remove('is-live');
     } else {
       this.statusBannerEl.textContent = 'SOLO SIMULATION PAUSED';
       this.statusBannerEl.classList.remove('is-live');
@@ -137,13 +147,13 @@ export class PauseMenu implements GameScreen {
   }
 
   public onEnter(): void {
-    this.setNetRole(this.netRole);
+    this.setNetRole(this.netRole, this.tournamentMode);
     this.root.style.display = 'flex';
     this.resumeBtn.focus();
   }
 
   public onResume(): void {
-    this.setNetRole(this.netRole);
+    this.setNetRole(this.netRole, this.tournamentMode);
     this.root.style.display = 'flex';
     this.resumeBtn.focus();
   }

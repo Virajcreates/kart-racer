@@ -3,6 +3,7 @@ import type { AudioEngine } from '../audio/AudioEngine.ts';
 export type ScreenId =
   | 'TITLE'
   | 'SOLO_SETUP'
+  | 'TOURNAMENT_SETUP'
   | 'ONLINE_LOBBY'
   | 'HOW_TO_PLAY'
   | 'SETTINGS'

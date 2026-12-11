@@ -25,6 +25,7 @@ export interface BotAIState {
   stallTimer: number;
   recoveryTimer: number;
   recoverySteer: number;
+  driftCooldown: number;
 }
 
 export function createBotAIState(racerId: string, initialS: number): BotAIState {
@@ -34,6 +35,7 @@ export function createBotAIState(racerId: string, initialS: number): BotAIState 
     stallTimer: 0,
     recoveryTimer: 0,
     recoverySteer: 1,
+    driftCooldown: 0,
   };
 }
 
@@ -154,9 +156,13 @@ export function computeBotInput(
   dt: number,
   skillWorld: Readonly<SkillWorldState> | null = null,
   raceElapsed = RACE_START_SKILL_LOCK_SECONDS,
+  skillsEnabled = true,
 ): KartInputFrame {
   const currentS = kart.trackQuery.s;
   const totalLen = track.totalLength;
+  if (botState.driftCooldown > 0) {
+    botState.driftCooldown = Math.max(0, botState.driftCooldown - dt);
+  }
 
   // Stuck guard: detect stalled forward progress while trying to race
   if (botState.recoveryTimer > 0) {
@@ -196,15 +202,50 @@ export function computeBotInput(
     }
   }
 
-  // 1. Decide desired lateral racing line
-  let desiredLat = profile.preferredLatOffset;
+  // 1. Sample upcoming spline curvature (+14m to +52m) for apex line & drift planning
+  const nearSample = getTrackPointAtDistance(track, currentS + 14);
+  const midSample = getTrackPointAtDistance(track, currentS + 34);
+  const farSample = getTrackPointAtDistance(track, currentS + 52);
 
-  // Seek upcoming boost pads within 6m..36m ahead
+  const nearCrossY =
+    nearSample.tangent.x * midSample.tangent.z -
+    nearSample.tangent.z * midSample.tangent.x;
+  const nearDot =
+    nearSample.tangent.x * midSample.tangent.x +
+    nearSample.tangent.z * midSample.tangent.z;
+  const signedTurnNear = Math.atan2(nearCrossY, nearDot);
+
+  const farCrossY =
+    midSample.tangent.x * farSample.tangent.z -
+    midSample.tangent.z * farSample.tangent.x;
+  const farDot =
+    midSample.tangent.x * farSample.tangent.x +
+    midSample.tangent.z * farSample.tangent.z;
+  const signedTurnFar = Math.atan2(farCrossY, farDot);
+
+  const cornerAngle = Math.abs(signedTurnNear);
+  const totalBendAngle = Math.abs(signedTurnNear + signedTurnFar);
+  const cornerDir = signedTurnNear >= 0 ? 1 : -1;
+
+  // 2. Decide desired lateral racing line (apex hugging + Boost Pad seeking + obstacle avoidance)
+  let desiredLat = profile.preferredLatOffset;
+  if (cornerAngle > 0.22) {
+    const apexBias = cornerDir * Math.min(3.8, cornerAngle * 4.4);
+    desiredLat = profile.preferredLatOffset * 0.35 + apexBias;
+  }
+
+  // Seek reachable upcoming boost pads within 4m..48m ahead
   let seekingPad = false;
   for (const pad of track.boostPads) {
     const padS = pad.tCenter * totalLen;
     const distAhead = forwardTrackDistance(currentS, padS, totalLen);
-    if (distAhead >= 6 && distAhead <= 36 && profile.boostPadSeekWeight > 0.4) {
+    const latGap = Math.abs(pad.lateralOffset - kart.trackQuery.lateralOffset);
+    if (
+      distAhead >= 4 &&
+      distAhead <= 48 &&
+      latGap <= 7.5 &&
+      profile.boostPadSeekWeight > 0.4
+    ) {
       desiredLat =
         desiredLat * (1 - profile.boostPadSeekWeight) +
         pad.lateralOffset * profile.boostPadSeekWeight;
@@ -213,8 +254,8 @@ export function computeBotInput(
     }
   }
 
-  // Seek energy charge pads if skill is on cooldown
-  if (!seekingPad && kart.skillCooldown > 1.5) {
+  // Seek energy charge pads if skills are enabled and skill is on cooldown
+  if (!seekingPad && skillsEnabled && kart.skillCooldown > 1.5) {
     for (const epad of track.energyPads) {
       const padS = epad.tCenter * totalLen;
       const distAhead = forwardTrackDistance(currentS, padS, totalLen);
@@ -255,7 +296,7 @@ export function computeBotInput(
   const safeHalfWidth = kart.trackQuery.roadWidth * 0.5 - 2.3;
   desiredLat = clamp(desiredLat, -safeHalfWidth, safeHalfWidth);
 
-  // 2. Look-ahead target along track spline
+  // 3. Look-ahead target along track spline
   const lookAhead = 13 + Math.max(0, kart.speed) * 0.34;
   const targetSample = getTrackPointAtDistance(track, currentS + lookAhead);
   const targetPos = addVec3(
@@ -263,7 +304,7 @@ export function computeBotInput(
     scaleVec3(targetSample.right, desiredLat),
   );
 
-  // 3. Steer toward target in kart local XZ frame
+  // 4. Steer toward target in kart local XZ frame
   const fwd = forwardFromYaw(kart.pose.yaw);
   const right = rightFromYaw(kart.pose.yaw);
   const toTarget = subVec3(targetPos, kart.pose.position);
@@ -271,45 +312,78 @@ export function computeBotInput(
   const localRight = dotVec3(toTarget, right);
   const angleError = Math.atan2(localRight, Math.max(0.5, localFwd));
 
-  const steer = clamp(angleError * 2.1, -1, 1);
+  let steer = clamp(angleError * 2.1, -1, 1);
 
-  // 4. Corner curvature check for AI drifting
-  const nearSample = getTrackPointAtDistance(track, currentS + 8);
-  const farSample = getTrackPointAtDistance(track, currentS + 28);
-  const turnCrossY =
-    nearSample.tangent.x * farSample.tangent.z -
-    nearSample.tangent.z * farSample.tangent.x;
-  const turnDot =
-    nearSample.tangent.x * farSample.tangent.x +
-    nearSample.tangent.z * farSample.tangent.z;
-  const cornerAngle = Math.abs(Math.atan2(turnCrossY, turnDot));
+  // 5. Genuine Hop-to-Drift + Counter-Steer + Mini-Turbo Release
+  const edgeSafe = Math.abs(kart.trackQuery.lateralOffset) < safeHalfWidth + 0.35;
+  const hazardStop =
+    kart.isOffRoad ||
+    kart.wallHitTimer > 0.02 ||
+    kart.knockbackTimer > 0 ||
+    kart.spinoutTimer > 0;
 
   let drift = false;
-  if (kart.isDrifting) {
-    drift = cornerAngle > 0.22 && Math.abs(angleError) > 0.1;
+  if (kart.isDrifting && kart.driftDir !== 0) {
+    const remainingNear = signedTurnNear * kart.driftDir;
+    const remainingFar = signedTurnFar * kart.driftDir;
+    const reachedTargetTier = kart.driftTier >= profile.targetDriftTier;
+    const roadStraightening = remainingNear < 0.14 && remainingFar < 0.16;
+    const reversingBend = remainingNear < -0.06;
+
+    if (
+      hazardStop ||
+      !edgeSafe ||
+      kart.speed < 18.0 ||
+      reversingBend ||
+      (roadStraightening && kart.driftTier >= 1) ||
+      (reachedTargetTier && remainingNear < 0.28)
+    ) {
+      // Release cleanly to ignite Blue/Orange/Purple mini-turbo or recover
+      drift = false;
+      botState.driftCooldown = 0.22;
+    } else {
+      drift = true;
+      // Mid-drift counter-steering using KartSim angular error + gentle charge bias when safe
+      const chargeBias =
+        !reachedTargetTier &&
+        remainingNear > 0.24 &&
+        Math.abs(angleError) < 0.22 &&
+        kart.trackQuery.lateralOffset * kart.driftDir < safeHalfWidth - 1.4
+          ? kart.driftDir * 0.42
+          : 0;
+      steer = clamp(angleError * 2.45 + chargeBias, -1, 1);
+    }
   } else if (
-    cornerAngle > 0.42 &&
-    kart.speed > 24 &&
-    Math.abs(steer) > 0.45 &&
-    !kart.isOffRoad
+    botState.driftCooldown <= 0 &&
+    !hazardStop &&
+    edgeSafe &&
+    kart.speed > 24.0 &&
+    ((cornerAngle > 0.24 && Math.abs(angleError) > 0.16 && Math.sign(angleError) === cornerDir) ||
+      (totalBendAngle > 0.44 && cornerAngle > 0.16 && Math.abs(angleError) > 0.16))
   ) {
     drift = true;
+    const commitDir = Math.abs(angleError) > 0.16 ? Math.sign(angleError) : cornerDir;
+    steer = clamp(commitDir * Math.max(0.45, Math.abs(angleError) * 2.2), -1, 1);
   }
 
   let throttle = profile.paceFactor;
-  if (Math.abs(angleError) > 0.85 && kart.speed > 26) {
+  if (!drift && Math.abs(angleError) > 0.85 && kart.speed > 26) {
     throttle = 0.55;
+  } else if (drift && Math.abs(angleError) > 0.65 && kart.speed > 31) {
+    throttle = Math.max(0.75, profile.paceFactor * 0.85);
   }
 
-  const skill = shouldBotCastSkill(
-    kart,
-    profile,
-    allKarts,
-    skillWorld,
-    track,
-    cornerAngle,
-    raceElapsed,
-  );
+  const skill = skillsEnabled
+    ? shouldBotCastSkill(
+        kart,
+        profile,
+        allKarts,
+        skillWorld,
+        track,
+        cornerAngle,
+        raceElapsed,
+      )
+    : false;
 
   return {
     throttle,

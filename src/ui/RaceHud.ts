@@ -5,9 +5,25 @@ import {
   SKILL_BY_RACER_ID,
   type SkillId,
 } from '../config/skills.ts';
+import { TRACKS_BY_ID } from '../config/tracks.ts';
 import type { NetRole } from '../net/Protocol.ts';
-import { getPlayerEntry, type RaceState } from '../sim/RaceSim.ts';
+import {
+  getPlayerEntry,
+  snapshotRoundStandings,
+  type RaceState,
+} from '../sim/RaceSim.ts';
 import type { SkillEvent } from '../sim/SkillSystem.ts';
+import {
+  F1_POINTS_TABLE,
+  FASTEST_LAP_BONUS,
+  getCurrentTournamentTrack,
+  isTournamentComplete,
+  sortTournamentStandings,
+  TOURNAMENT_CALENDAR,
+  type RoundDriverResult,
+  type TournamentDriverStanding,
+  type TournamentState,
+} from '../sim/TournamentSim.ts';
 import type { TrackData } from '../sim/TrackMath.ts';
 import { getSkillIconSvg, UI_ICONS } from './icons.ts';
 import { moveFocusInContainer, type UiNavAction } from './ScreenManager.ts';
@@ -42,6 +58,7 @@ export class RaceHud {
   private readonly lapValueEl: HTMLElement;
   private readonly timeValueEl: HTMLElement;
   private readonly netPillEl: HTMLDivElement;
+  private readonly tournamentPillEl: HTMLDivElement;
 
   private readonly topRightEl: HTMLDivElement;
   private readonly rankBadgeEl: HTMLDivElement;
@@ -79,9 +96,14 @@ export class RaceHud {
   private mapOffsetZ = 0;
 
   private readonly resultsOverlayEl: HTMLDivElement;
+  private readonly resultsCardEl: HTMLDivElement;
+  private readonly resultsSubEl: HTMLElement;
   private readonly resultsTitleEl: HTMLElement;
   private readonly resultsCountdownEl: HTMLDivElement;
   private readonly resultsBodyEl: HTMLElement;
+  private readonly resultsF1WrapEl: HTMLDivElement;
+  private readonly nextRoundBtnEl: HTMLButtonElement;
+  private readonly newChampBtnEl: HTMLButtonElement;
   private readonly restartBtnEl: HTMLButtonElement;
   private readonly changeRacerBtnEl: HTMLButtonElement;
   private readonly exitTitleBtnEl: HTMLButtonElement;
@@ -90,6 +112,8 @@ export class RaceHud {
   private resultsOpen = false;
   private wasStartLocked = true;
   private unlockAnimPlayed = false;
+  private lastSkillWidgetVisible: boolean | null = null;
+  private lastTournamentPillText = '';
   private lastSkillBadgeText = '';
   private lastSkillSubHtml = '';
   private lastSkillStroke = '';
@@ -107,9 +131,11 @@ export class RaceHud {
   private lastStandingsSig = '';
   private lastResultsSig = '';
   private lastResultsTitle = '';
+  private lastResultsSub = '';
   private lastResultsRank = -1;
   private lastResultsCountdown = '';
   private lastResultsLocked: boolean | null = null;
+  private lastResultsModeKey = '';
   private lapBannerTimer = 0;
   private lapBannerText = '';
   private alertTimer = 0;
@@ -129,6 +155,8 @@ export class RaceHud {
     onRestart: () => void,
     onChangeRacer: () => void,
     onExitToTitle: () => void,
+    onNextRound?: () => void,
+    onNewChampionship?: () => void,
   ) {
     this.track = track;
     this.computeMinimapBounds(track);
@@ -157,6 +185,7 @@ export class RaceHud {
         </div>
       </div>
       <div id="net-pill" data-role="offline"><span>SOLO GRAND PRIX</span></div>
+      <div id="tournament-round-pill" style="display:none"><span>ROUND 1/5</span></div>
     `;
     this.hudLayerEl.appendChild(this.topLeftEl);
 
@@ -288,11 +317,14 @@ export class RaceHud {
     this.resultsOverlayEl.innerHTML = `
       <div class="arcade-sheet results-card">
         <div class="sheet-checker" aria-hidden="true"></div>
-        <div class="results-sub">3-LAP GRAND PRIX FINISH</div>
+        <div class="results-sub" id="results-sub">3-LAP GRAND PRIX FINISH</div>
         <h2 class="results-title" id="results-title">1ST PLACE!</h2>
         <div class="results-countdown-pill" id="results-countdown-pill" style="display:none"></div>
         <div class="results-table" id="results-body"></div>
+        <div class="results-f1-wrap" id="results-f1-wrap" style="display:none"></div>
         <div class="results-actions">
+          <button type="button" class="gp-hero-btn is-champ" id="results-next-round" style="display:none"><span>NEXT ROUND</span></button>
+          <button type="button" class="gp-hero-btn is-champ" id="results-new-champ" style="display:none"><span>${UI_ICONS.trophy} NEW CHAMPIONSHIP</span></button>
           <button type="button" class="gp-hero-btn" id="results-restart"><span>RACE AGAIN <kbd>R</kbd></span></button>
           <button type="button" class="gp-action-btn is-cyan" id="results-change"><span>CHANGE RACER</span></button>
           <button type="button" class="gp-action-btn" id="results-exit"><span>TITLE SCREEN</span></button>
@@ -300,11 +332,14 @@ export class RaceHud {
       </div>
     `;
     this.hudLayerEl.appendChild(this.resultsOverlayEl);
+    this.resultsCardEl = this.resultsOverlayEl.querySelector('.results-card')!;
+    this.resultsSubEl = this.resultsOverlayEl.querySelector('#results-sub')!;
     this.resultsCountdownEl = this.resultsOverlayEl.querySelector('#results-countdown-pill')!;
 
     this.lapValueEl = this.topLeftEl.querySelector('#race-lap-val')!;
     this.timeValueEl = this.topLeftEl.querySelector('#race-time-val')!;
     this.netPillEl = this.topLeftEl.querySelector('#net-pill')!;
+    this.tournamentPillEl = this.topLeftEl.querySelector('#tournament-round-pill')!;
 
     this.rankBadgeEl = this.topRightEl.querySelector('#position-badge')!;
     this.rankValueEl = this.topRightEl.querySelector('#race-rank-val')!;
@@ -325,6 +360,9 @@ export class RaceHud {
 
     this.resultsTitleEl = this.resultsOverlayEl.querySelector('#results-title')!;
     this.resultsBodyEl = this.resultsOverlayEl.querySelector('#results-body')!;
+    this.resultsF1WrapEl = this.resultsOverlayEl.querySelector('#results-f1-wrap')!;
+    this.nextRoundBtnEl = this.resultsOverlayEl.querySelector('#results-next-round')!;
+    this.newChampBtnEl = this.resultsOverlayEl.querySelector('#results-new-champ')!;
     this.restartBtnEl = this.resultsOverlayEl.querySelector('#results-restart')!;
     this.changeRacerBtnEl = this.resultsOverlayEl.querySelector('#results-change')!;
     this.exitTitleBtnEl = this.resultsOverlayEl.querySelector('#results-exit')!;
@@ -332,6 +370,12 @@ export class RaceHud {
     this.restartBtnEl.addEventListener('click', onRestart);
     this.changeRacerBtnEl.addEventListener('click', onChangeRacer);
     this.exitTitleBtnEl.addEventListener('click', onExitToTitle);
+    this.nextRoundBtnEl.addEventListener('click', () => {
+      onNextRound?.();
+    });
+    this.newChampBtnEl.addEventListener('click', () => {
+      onNewChampionship?.();
+    });
   }
 
   public setHudVisible(visible: boolean): void {
@@ -434,12 +478,14 @@ export class RaceHud {
     }
   }
 
-  public setNetworkStatus(role: NetRole, humanCount: number): void {
+  public setNetworkStatus(role: NetRole, humanCount: number, isTournament = false): void {
     this.netRole = role;
     this.humanCount = humanCount;
     if (role === 'offline') {
-      this.netPillEl.innerHTML = '<span>SOLO GRAND PRIX</span>';
-      this.netPillEl.dataset.role = 'offline';
+      this.netPillEl.innerHTML = isTournament
+        ? '<span>F1 CHAMPIONSHIP</span>'
+        : '<span>SOLO GRAND PRIX</span>';
+      this.netPillEl.dataset.role = isTournament ? 'champ' : 'offline';
     } else {
       const roleLabel = role === 'host' ? 'HOST' : 'GUEST';
       this.netPillEl.innerHTML = `<span>ONLINE (${humanCount}/4) &bull; ${roleLabel}</span>`;
@@ -454,8 +500,13 @@ export class RaceHud {
       this.restartBtnEl.style.display = 'inline-flex';
       this.changeRacerBtnEl.innerHTML = '<span>BACK TO LOBBY</span>';
       this.exitTitleBtnEl.style.display = 'none';
+    } else if (isTournament) {
+      this.restartBtnEl.style.display = 'none';
+      this.changeRacerBtnEl.style.display = 'none';
+      this.exitTitleBtnEl.style.display = 'inline-flex';
     } else {
       this.restartBtnEl.style.display = 'inline-flex';
+      this.changeRacerBtnEl.style.display = 'inline-flex';
       this.changeRacerBtnEl.innerHTML = '<span>CHANGE RACER</span>';
       this.exitTitleBtnEl.style.display = 'inline-flex';
     }
@@ -465,6 +516,8 @@ export class RaceHud {
     this.resultsOpen = false;
     this.wasStartLocked = true;
     this.unlockAnimPlayed = false;
+    this.lastSkillWidgetVisible = null;
+    this.lastTournamentPillText = '';
     this.lastSkillBadgeText = '';
     this.lastSkillSubHtml = '';
     this.lastSkillStroke = '';
@@ -480,14 +533,17 @@ export class RaceHud {
     this.lastStandingsSig = '';
     this.lastResultsSig = '';
     this.lastResultsTitle = '';
+    this.lastResultsSub = '';
     this.lastResultsRank = -1;
     this.lastResultsCountdown = '';
     this.lastResultsLocked = null;
+    this.lastResultsModeKey = '';
     this.lapBannerTimer = 0;
     this.lapBannerText = '';
     this.alertTimer = 0;
     this.alertText = '';
     this.hitFlashTimer = 0;
+    this.tournamentPillEl.style.display = 'none';
     this.skillWidgetEl.classList.remove('is-locked', 'is-ready', 'is-active', 'is-unlock-pop');
     this.bannerEl.style.display = 'none';
     this.wrongWayEl.style.display = 'none';
@@ -496,6 +552,11 @@ export class RaceHud {
     this.speedLinesEl.style.opacity = '0';
     this.hitFlashEl.style.opacity = '0';
     this.resultsCountdownEl.style.display = 'none';
+    this.resultsF1WrapEl.style.display = 'none';
+    this.resultsBodyEl.style.display = 'flex';
+    this.resultsCardEl.classList.remove('is-f1');
+    this.nextRoundBtnEl.style.display = 'none';
+    this.newChampBtnEl.style.display = 'none';
     this.resultsOverlayEl.style.display = 'none';
     this.restartBtnEl.disabled = false;
     this.changeRacerBtnEl.disabled = false;
@@ -648,6 +709,10 @@ export class RaceHud {
       const active = document.activeElement;
       if (active instanceof HTMLButtonElement) {
         active.click();
+      } else if (this.nextRoundBtnEl.style.display !== 'none') {
+        this.nextRoundBtnEl.click();
+      } else if (this.newChampBtnEl.style.display !== 'none') {
+        this.newChampBtnEl.click();
       } else if (this.restartBtnEl.style.display !== 'none') {
         this.restartBtnEl.click();
       } else {
@@ -658,7 +723,11 @@ export class RaceHud {
     return false;
   }
 
-  public update(state: Readonly<RaceState>, dt: number): void {
+  public update(
+    state: Readonly<RaceState>,
+    dt: number,
+    tournament: Readonly<TournamentState> | null = null,
+  ): void {
     this.updateToast(dt);
     if (!this.hudVisible) return;
 
@@ -806,8 +875,30 @@ export class RaceHud {
       this.speedStateEl.style.color = '#cbd5e1';
     }
 
-    // Skill Cooldown Module
-    if (skillDef) {
+    // Tournament top-left header banner pill (dirty-checked)
+    let nextTourneyPill = '';
+    if (tournament) {
+      const roundSpec = getCurrentTournamentTrack(tournament);
+      const trackMeta = TRACKS_BY_ID[roundSpec.trackId];
+      const rulesLabel = tournament.ruleset === 'no_skills' ? 'PURE GP' : 'COMBAT GP';
+      nextTourneyPill = `ROUND ${roundSpec.roundNumber}/${TOURNAMENT_CALENDAR.length} • ${trackMeta.name.toUpperCase()} • ${rulesLabel}`;
+    }
+    if (nextTourneyPill !== this.lastTournamentPillText) {
+      this.lastTournamentPillText = nextTourneyPill;
+      if (nextTourneyPill) {
+        this.tournamentPillEl.textContent = nextTourneyPill;
+        this.tournamentPillEl.style.display = 'inline-flex';
+      } else {
+        this.tournamentPillEl.style.display = 'none';
+      }
+    }
+
+    // Skill Cooldown Module (cleanly hidden in Pure GP / skillsEnabled === false)
+    if (this.lastSkillWidgetVisible !== state.skillsEnabled) {
+      this.lastSkillWidgetVisible = state.skillsEnabled;
+      this.skillWidgetEl.style.display = state.skillsEnabled ? '' : 'none';
+    }
+    if (state.skillsEnabled && skillDef) {
       if (this.lastSkillId !== skillDef.id) {
         this.lastSkillId = skillDef.id;
         this.skillIconWrapEl.innerHTML = getSkillIconSvg(skillDef.id, 22);
@@ -1024,7 +1115,13 @@ export class RaceHud {
     if (shouldShowResults && !this.resultsOpen) {
       this.resultsOpen = true;
       this.resultsOverlayEl.style.display = 'flex';
-      if (this.restartBtnEl.style.display !== 'none' && !this.restartBtnEl.disabled) {
+      if (tournament) {
+        if (isTournamentComplete(tournament)) {
+          this.newChampBtnEl.focus();
+        } else {
+          this.nextRoundBtnEl.focus();
+        }
+      } else if (this.restartBtnEl.style.display !== 'none' && !this.restartBtnEl.disabled) {
         this.restartBtnEl.focus();
       } else {
         this.changeRacerBtnEl.focus();
@@ -1034,7 +1131,24 @@ export class RaceHud {
       this.resultsOverlayEl.style.display = 'none';
     }
 
-    if (shouldShowResults) {
+    if (shouldShowResults && tournament) {
+      this.renderTournamentResults(state, tournament);
+    } else if (shouldShowResults) {
+      if (this.lastResultsModeKey !== 'single') {
+        this.lastResultsModeKey = 'single';
+        this.resultsCardEl.classList.remove('is-f1');
+        this.resultsBodyEl.style.display = 'flex';
+        this.resultsF1WrapEl.style.display = 'none';
+        this.nextRoundBtnEl.style.display = 'none';
+        this.newChampBtnEl.style.display = 'none';
+        this.setNetworkStatus(this.netRole, this.humanCount, false);
+      }
+
+      if (this.lastResultsSub !== '3-LAP GRAND PRIX FINISH') {
+        this.lastResultsSub = '3-LAP GRAND PRIX FINISH';
+        this.resultsSubEl.textContent = this.lastResultsSub;
+      }
+
       const nextResultsTitle = player.dnf
         ? `${formatOrdinal(player.rank)} PLACE — DNF`
         : player.rank === 1
@@ -1105,6 +1219,244 @@ export class RaceHud {
       }
     }
     void this.humanCount;
+  }
+
+  private renderTournamentResults(
+    state: Readonly<RaceState>,
+    tournament: Readonly<TournamentState>,
+  ): void {
+    const complete = isTournamentComplete(tournament);
+    const roundSpec = getCurrentTournamentTrack(tournament);
+    const trackMeta = TRACKS_BY_ID[roundSpec.trackId];
+    const rulesLabel = tournament.ruleset === 'no_skills' ? 'PURE GP' : 'COMBAT GP';
+
+    const modeKey = complete
+      ? 'f1-final'
+      : `f1-round-${tournament.currentRoundIndex}`;
+    if (this.lastResultsModeKey !== modeKey) {
+      this.lastResultsModeKey = modeKey;
+      this.resultsCardEl.classList.add('is-f1');
+      this.resultsBodyEl.style.display = 'none';
+      this.resultsF1WrapEl.style.display = 'block';
+      this.resultsCountdownEl.style.display = 'none';
+      this.restartBtnEl.style.display = 'none';
+      this.changeRacerBtnEl.style.display = 'none';
+      this.exitTitleBtnEl.style.display = 'inline-flex';
+      if (complete) {
+        this.nextRoundBtnEl.style.display = 'none';
+        this.newChampBtnEl.style.display = 'inline-flex';
+        this.newChampBtnEl.focus();
+      } else {
+        const nextRoundSpec = TOURNAMENT_CALENDAR[tournament.currentRoundIndex + 1];
+        const nextTrack = nextRoundSpec ? TRACKS_BY_ID[nextRoundSpec.trackId] : null;
+        this.nextRoundBtnEl.innerHTML = nextTrack
+          ? `<span>NEXT ROUND: ${nextTrack.name.toUpperCase()}</span>`
+          : `<span>VIEW FINAL CEREMONY</span>`;
+        this.nextRoundBtnEl.style.display = 'inline-flex';
+        this.newChampBtnEl.style.display = 'none';
+        this.nextRoundBtnEl.focus();
+      }
+    }
+
+    if (complete) {
+      const playerIdx = tournament.standings.findIndex((s) => s.isPlayer);
+      const champRank = playerIdx >= 0 ? playerIdx + 1 : 1;
+      const nextSub = `F1 WORLD CHAMPIONSHIP FINAL STANDINGS • ${rulesLabel}`;
+      if (nextSub !== this.lastResultsSub) {
+        this.lastResultsSub = nextSub;
+        this.resultsSubEl.textContent = nextSub;
+      }
+      const nextTitle =
+        champRank === 1
+          ? 'WORLD CHAMPION!'
+          : `${formatOrdinal(champRank)} IN CHAMPIONSHIP`;
+      if (nextTitle !== this.lastResultsTitle) {
+        this.lastResultsTitle = nextTitle;
+        this.resultsTitleEl.textContent = nextTitle;
+      }
+      if (champRank !== this.lastResultsRank) {
+        this.lastResultsRank = champRank;
+        this.resultsTitleEl.dataset.rank = String(champRank);
+      }
+
+      const finalSig = `final:${tournament.standings
+        .map((s) => `${s.characterId}:${s.points}:${s.wins}:${s.fastestLaps}:${s.roundRanks.join(',')}`)
+        .join('|')}`;
+      if (finalSig !== this.lastResultsSig) {
+        this.lastResultsSig = finalSig;
+        const podiumHtml = tournament.standings
+          .slice(0, 3)
+          .map((d, idx) => {
+            const rank = idx + 1;
+            const colorCss = hexToCss(d.colorHex);
+            return `
+              <div class="f1-podium-slot is-p${rank} ${d.isPlayer ? 'is-you' : ''}" style="--driver-accent:${colorCss}">
+                <div class="f1-podium-rank">${formatOrdinal(rank)}</div>
+                <div class="f1-podium-name">${d.name.toUpperCase()}${d.isPlayer ? ' (YOU)' : ''}</div>
+                <div class="f1-podium-pts">${d.points} PTS &bull; ${d.wins}W</div>
+              </div>
+            `;
+          })
+          .join('');
+
+        const tableRowsHtml = tournament.standings
+          .map((d, idx) => {
+            const rank = idx + 1;
+            const roundBadges = d.roundRanks
+              .map((r) => `<span class="f1-r-badge is-r${r <= 3 ? r : 'n'}">${r}</span>`)
+              .join('');
+            return `
+              <div class="f1-row f1-final-row ${d.isPlayer ? 'is-you' : ''}" data-rank="${rank}">
+                <span class="f1-pos">${formatOrdinal(rank)}</span>
+                <span class="standing-dot" style="background:${hexToCss(d.colorHex)}"></span>
+                <span class="f1-driver">${d.name.toUpperCase()}${d.isPlayer ? ' (YOU)' : ''}</span>
+                <span class="f1-rounds-strip">${roundBadges}</span>
+                <span class="f1-stat">${d.wins}W</span>
+                <span class="f1-stat">${d.podiums}P</span>
+                <span class="f1-stat">${d.fastestLaps}FL</span>
+                <span class="f1-total-pts">${d.points}</span>
+              </div>
+            `;
+          })
+          .join('');
+
+        this.resultsF1WrapEl.innerHTML = `
+          <div class="f1-podium-strip">${podiumHtml}</div>
+          <div class="f1-panel f1-final-table-panel">
+            <div class="f1-panel-head">
+              <span>FINAL DRIVER STANDINGS</span>
+              <span>POS &bull; ROUNDS &bull; W &bull; POD &bull; FL &bull; PTS</span>
+            </div>
+            <div class="f1-list">${tableRowsHtml}</div>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    // Rounds 1-4 (or Round 5 before all bots cross): Live Round Result + Live Championship Standings
+    const roundResults: RoundDriverResult[] = tournament.roundRecorded
+      ? tournament.lastRoundResults
+      : snapshotRoundStandings(state).map((entry) => {
+          const basePoints = F1_POINTS_TABLE[entry.rank - 1] ?? 0;
+          const fastestLapPoints = entry.gotFastestLap ? FASTEST_LAP_BONUS : 0;
+          return {
+            ...entry,
+            basePoints,
+            fastestLapPoints,
+            pointsEarned: basePoints + fastestLapPoints,
+          };
+        });
+
+    const liveStandings: TournamentDriverStanding[] = tournament.roundRecorded
+      ? tournament.standings
+      : sortTournamentStandings(
+          tournament.standings.map((d) => {
+            const rr = roundResults.find((x) => x.characterId === d.characterId);
+            const deltaPts = rr?.pointsEarned ?? 0;
+            const winInc = rr && rr.rank === 1 ? 1 : 0;
+            const podInc = rr && rr.rank <= 3 ? 1 : 0;
+            const flInc = rr && rr.gotFastestLap ? 1 : 0;
+            return {
+              ...d,
+              points: d.points + deltaPts,
+              lastRoundPoints: deltaPts,
+              lastRoundRank: rr?.rank ?? d.lastRoundRank,
+              gotFastestLapThisRound: rr?.gotFastestLap ?? false,
+              wins: d.wins + winInc,
+              podiums: d.podiums + podInc,
+              fastestLaps: d.fastestLaps + flInc,
+              totalRaceTime: d.totalRaceTime + (rr?.finishTime ?? 0),
+              roundRanks: rr ? [...d.roundRanks, rr.rank] : [...d.roundRanks],
+            };
+          }),
+        );
+
+    const playerRound = roundResults.find((r) => r.isPlayer);
+    const pRank = playerRound?.rank ?? 1;
+    const nextSub = `ROUND ${roundSpec.roundNumber} / ${TOURNAMENT_CALENDAR.length} • ${trackMeta.name.toUpperCase()} • ${rulesLabel}`;
+    if (nextSub !== this.lastResultsSub) {
+      this.lastResultsSub = nextSub;
+      this.resultsSubEl.textContent = nextSub;
+    }
+    const nextTitle =
+      pRank === 1
+        ? `R${roundSpec.roundNumber} VICTORY! (+${playerRound?.pointsEarned ?? 25} PTS)`
+        : `R${roundSpec.roundNumber}: ${formatOrdinal(pRank)} PLACE (+${playerRound?.pointsEarned ?? 0} PTS)`;
+    if (nextTitle !== this.lastResultsTitle) {
+      this.lastResultsTitle = nextTitle;
+      this.resultsTitleEl.textContent = nextTitle;
+    }
+    if (pRank !== this.lastResultsRank) {
+      this.lastResultsRank = pRank;
+      this.resultsTitleEl.dataset.rank = String(pRank);
+    }
+
+    const sig = `r:${tournament.currentRoundIndex}:${tournament.roundRecorded ? 1 : 0}:${roundResults
+      .map((r) => `${r.characterId}:${r.rank}:${r.finished ? r.finishTime.toFixed(2) : 'R'}:${r.gotFastestLap ? 1 : 0}`)
+      .join('|')}`;
+    if (sig !== this.lastResultsSig) {
+      this.lastResultsSig = sig;
+      const leaderPts = liveStandings[0]?.points ?? 0;
+
+      const roundRowsHtml = roundResults
+        .map((r) => {
+          const racer = state.racers.find((rc) => rc.profile.characterId === r.characterId);
+          const colorCss = racer ? hexToCss(racer.profile.colorHex) : '#f8fafc';
+          const timeText = r.finished ? formatRaceTime(r.finishTime) : 'RACING...';
+          const flBadge = r.gotFastestLap
+            ? '<span class="f1-fl-badge">FL +1</span>'
+            : '';
+          return `
+            <div class="f1-row ${r.isPlayer ? 'is-you' : ''} ${r.finished ? '' : 'is-racing'}" data-rank="${r.rank}">
+              <span class="f1-pos">${formatOrdinal(r.rank)}</span>
+              <span class="standing-dot" style="background:${colorCss}"></span>
+              <span class="f1-driver">${r.name.toUpperCase()}${r.isPlayer ? ' (YOU)' : ''}</span>
+              ${flBadge}
+              <span class="f1-time">${timeText}</span>
+              <span class="f1-gain">+${r.pointsEarned}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      const standingRowsHtml = liveStandings
+        .map((d, idx) => {
+          const pos = idx + 1;
+          const gap = pos === 1 ? 'LEADER' : `-${leaderPts - d.points} PTS`;
+          return `
+            <div class="f1-row ${d.isPlayer ? 'is-you' : ''}" data-rank="${pos}">
+              <span class="f1-pos">${formatOrdinal(pos)}</span>
+              <span class="standing-dot" style="background:${hexToCss(d.colorHex)}"></span>
+              <span class="f1-driver">${d.name.toUpperCase()}${d.isPlayer ? ' (YOU)' : ''}</span>
+              <span class="f1-wins">${d.wins}W</span>
+              <span class="f1-delta">+${d.lastRoundPoints}</span>
+              <span class="f1-total-pts">${d.points}</span>
+              <span class="f1-gap ${pos === 1 ? 'is-leader' : ''}">${gap}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      this.resultsF1WrapEl.innerHTML = `
+        <div class="f1-results-grid">
+          <section class="f1-panel f1-round-panel">
+            <div class="f1-panel-head">
+              <span>ROUND ${roundSpec.roundNumber} RESULT</span>
+              <span>POS &bull; TIME &bull; PTS</span>
+            </div>
+            <div class="f1-list">${roundRowsHtml}</div>
+          </section>
+          <section class="f1-panel f1-standings-panel">
+            <div class="f1-panel-head">
+              <span>F1 DRIVER STANDINGS</span>
+              <span>W &bull; &Delta; &bull; PTS &bull; GAP</span>
+            </div>
+            <div class="f1-list">${standingRowsHtml}</div>
+          </section>
+        </div>
+      `;
+    }
   }
 
   public dispose(): void {

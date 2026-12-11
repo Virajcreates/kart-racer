@@ -57,6 +57,7 @@ export interface KartState {
   boostTimer: number;
   boostBonusSpeed: number;
   boostColorTier: BoostColorTier;
+  miniTurboCount: number;
   hopVelY: number;
   wasDriftPressed: boolean;
   wasSkillPressed: boolean;
@@ -170,6 +171,7 @@ export function createKartState(
     boostTimer: 0,
     boostBonusSpeed: 0,
     boostColorTier: 'none',
+    miniTurboCount: 0,
     hopVelY: 0,
     wasDriftPressed: false,
     wasSkillPressed: false,
@@ -216,6 +218,7 @@ export function resetKartToGrid(
   state.boostTimer = 0;
   state.boostBonusSpeed = 0;
   state.boostColorTier = 'none';
+  state.miniTurboCount = 0;
   state.hopVelY = 0;
   state.wasDriftPressed = false;
   state.wasSkillPressed = false;
@@ -256,6 +259,7 @@ export function stepKart(
   dt: number,
   tuning: VehicleTuning = DEFAULT_VEHICLE_TUNING,
   trackWrongWay = true,
+  skillsEnabled = true,
 ): void {
   // Snapshot pose before advancing so render can interpolate cleanly
   state.prevPose = clonePose(state.pose);
@@ -364,6 +368,7 @@ export function stepKart(
         state.boostTimer = Math.max(state.boostTimer, duration);
         state.boostBonusSpeed = Math.max(state.boostBonusSpeed, bonus);
         state.speed = Math.max(state.speed, tuning.maxSpeed + bonus * 0.75);
+        state.miniTurboCount += 1;
         if (state.dashTimer <= 0) {
           state.boostColorTier =
             state.driftTier === 3 ? 'purple' : state.driftTier === 2 ? 'orange' : 'blue';
@@ -589,18 +594,22 @@ export function stepKart(
     }
   }
 
-  // 9. Check energy charge pads (reduces active skill cooldown once per pass)
-  const energyPad = queryEnergyPad(track, state.pose.position);
-  state.onEnergyPad = energyPad !== null;
-  if (energyPad && state.energyPadLockout <= 0) {
-    if (state.skillCooldown > 0) {
-      state.skillCooldown = Math.max(
-        0,
-        state.skillCooldown - energyPad.cooldownReductionSeconds,
-      );
-      state.energyPadHitThisTick = true;
+  // 9. Check energy charge pads (reduces active skill cooldown once per pass when skills enabled)
+  if (skillsEnabled) {
+    const energyPad = queryEnergyPad(track, state.pose.position);
+    state.onEnergyPad = energyPad !== null;
+    if (energyPad && state.energyPadLockout <= 0) {
+      if (state.skillCooldown > 0) {
+        state.skillCooldown = Math.max(
+          0,
+          state.skillCooldown - energyPad.cooldownReductionSeconds,
+        );
+        state.energyPadHitThisTick = true;
+      }
+      state.energyPadLockout = 1.2;
     }
-    state.energyPadLockout = 1.2;
+  } else {
+    state.onEnergyPad = false;
   }
 
   // 10. Update visual pitch/roll and wheel spin

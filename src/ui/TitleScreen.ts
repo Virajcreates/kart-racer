@@ -9,6 +9,7 @@ import {
 
 export interface TitleScreenCallbacks {
   readonly onPlayGame: () => void;
+  readonly onChampionship: () => void;
   readonly onMultiplayer: () => void;
   readonly onHowToPlay: () => void;
   readonly onSettings: () => void;
@@ -19,6 +20,7 @@ export class TitleScreen implements GameScreen {
 
   private readonly root: HTMLDivElement;
   private readonly playBtn: HTMLButtonElement;
+  private readonly champBtn: HTMLButtonElement;
   private readonly multiBtn: HTMLButtonElement;
   private readonly manualBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
@@ -59,7 +61,17 @@ export class TitleScreen implements GameScreen {
               <span class="rail-icon">${UI_ICONS.play}</span>
               <span class="rail-copy">
                 <span class="rail-label">PLAY GAME</span>
-                <span class="rail-hint">SOLO GRAND PRIX VS AI</span>
+                <span class="rail-hint">QUICK SOLO RACE VS AI</span>
+              </span>
+            </span>
+          </button>
+
+          <button type="button" class="arcade-rail-btn is-champ" id="title-btn-champ">
+            <span class="rail-inner">
+              <span class="rail-icon">${UI_ICONS.trophy}</span>
+              <span class="rail-copy">
+                <span class="rail-label">F1 CHAMPIONSHIP</span>
+                <span class="rail-hint">5-ROUND SEASON &bull; COMBAT / PURE GP</span>
               </span>
             </span>
           </button>
@@ -108,6 +120,7 @@ export class TitleScreen implements GameScreen {
     container.appendChild(this.root);
 
     this.playBtn = this.root.querySelector('#title-btn-play')!;
+    this.champBtn = this.root.querySelector('#title-btn-champ')!;
     this.multiBtn = this.root.querySelector('#title-btn-multi')!;
     this.manualBtn = this.root.querySelector('#title-btn-manual')!;
     this.settingsBtn = this.root.querySelector('#title-btn-settings')!;
@@ -120,6 +133,12 @@ export class TitleScreen implements GameScreen {
       this.lastFocusedBtn = this.playBtn;
       this.audio.playUiConfirm();
       this.callbacks.onPlayGame();
+    });
+
+    this.champBtn.addEventListener('click', () => {
+      this.lastFocusedBtn = this.champBtn;
+      this.audio.playUiConfirm();
+      this.callbacks.onChampionship();
     });
 
     this.multiBtn.addEventListener('click', () => {

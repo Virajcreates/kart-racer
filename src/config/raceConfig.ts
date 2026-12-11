@@ -23,6 +23,7 @@ export interface RacerProfile {
   readonly preferredLatOffset: number;
   readonly paceFactor: number;
   readonly boostPadSeekWeight: number;
+  readonly targetDriftTier: 1 | 2 | 3;
 }
 
 export const RACER_ROSTER: readonly RacerProfile[] = [
@@ -34,6 +35,7 @@ export const RACER_ROSTER: readonly RacerProfile[] = [
     preferredLatOffset: 0.0,
     paceFactor: 1.0,
     boostPadSeekWeight: 1.0,
+    targetDriftTier: 3,
   },
   {
     characterId: 'nova',
@@ -41,8 +43,9 @@ export const RACER_ROSTER: readonly RacerProfile[] = [
     name: 'Nova',
     colorHex: 0x0ea5e9, // Electric Cyan-Blue
     preferredLatOffset: -2.2,
-    paceFactor: 0.985,
-    boostPadSeekWeight: 0.9,
+    paceFactor: 0.986,
+    boostPadSeekWeight: 0.92,
+    targetDriftTier: 2,
   },
   {
     characterId: 'vex',
@@ -50,8 +53,9 @@ export const RACER_ROSTER: readonly RacerProfile[] = [
     name: 'Vex',
     colorHex: 0xa855f7, // Neon Violet
     preferredLatOffset: 2.2,
-    paceFactor: 0.955,
-    boostPadSeekWeight: 0.75,
+    paceFactor: 0.965,
+    boostPadSeekWeight: 0.82,
+    targetDriftTier: 2,
   },
   {
     characterId: 'aegis',
@@ -59,8 +63,9 @@ export const RACER_ROSTER: readonly RacerProfile[] = [
     name: 'Aegis',
     colorHex: 0x10b981, // Emerald Green
     preferredLatOffset: -0.8,
-    paceFactor: 0.93,
-    boostPadSeekWeight: 0.65,
+    paceFactor: 0.942,
+    boostPadSeekWeight: 0.72,
+    targetDriftTier: 1,
   },
   {
     characterId: 'kaze',
@@ -68,8 +73,9 @@ export const RACER_ROSTER: readonly RacerProfile[] = [
     name: 'Kaze',
     colorHex: 0xf59e0b, // Electric Amber-Gold
     preferredLatOffset: 1.4,
-    paceFactor: 0.992,
-    boostPadSeekWeight: 0.92,
+    paceFactor: 0.994,
+    boostPadSeekWeight: 0.96,
+    targetDriftTier: 3,
   },
 ];
 

@@ -526,6 +526,23 @@ export class AudioEngine {
     });
   }
 
+  public playChampionshipFanfare(isChampion: boolean): void {
+    const notes = isChampion
+      ? [523.25, 659.25, 783.99, 1046.5, 987.77, 1046.5, 1318.51]
+      : [440, 554.37, 659.25, 880, 783.99, 880];
+    notes.forEach((n, idx) => {
+      const isLast = idx === notes.length - 1;
+      this.playTone(
+        n,
+        n,
+        isLast ? 0.62 : 0.14,
+        idx % 2 === 0 ? 'triangle' : 'sine',
+        isLast ? 0.28 : 0.22,
+        idx * 0.11,
+      );
+    });
+  }
+
   public playOrbWarning(): void {
     const now = performance.now();
     if (now - this.lastOrbWarnMs < 750) return;
