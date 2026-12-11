@@ -98,12 +98,19 @@ export class ScreenManager {
   private prevBtnB = false;
   private prevBtnStart = false;
   private onGlobalPauseRequest: (() => void) | null = null;
+  private inputBlockedCheck: (() => boolean) | null = null;
 
   constructor(
     onStackChanged?: (top: ScreenId | null, stack: readonly ScreenId[]) => void,
   ) {
     this.onStackChanged = onStackChanged ?? null;
     this.keyHandler = (e: KeyboardEvent) => {
+      if (this.inputBlockedCheck?.()) {
+        if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Enter' || e.code === 'Escape') {
+          e.preventDefault();
+        }
+        return;
+      }
       const top = this.current();
       if (!top) return;
       const screen = this.registry.get(top);
@@ -169,6 +176,10 @@ export class ScreenManager {
 
   public setPauseHandler(handler: () => void): void {
     this.onGlobalPauseRequest = handler;
+  }
+
+  public setInputBlockedCheck(check: () => boolean): void {
+    this.inputBlockedCheck = check;
   }
 
   public register(screen: GameScreen): void {
@@ -240,6 +251,9 @@ export class ScreenManager {
   }
 
   public pollGamepad(dt: number): void {
+    if (this.inputBlockedCheck?.()) {
+      return;
+    }
     if (this.padCooldown > 0) {
       this.padCooldown = Math.max(0, this.padCooldown - dt);
     }

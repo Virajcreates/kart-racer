@@ -106,12 +106,11 @@ export async function runCommercialBreak(
   }
 
   isAdPlaying = true;
-  let audioPausedByBreak = false;
+  onPauseAudio();
 
   const task = (async () => {
     try {
       await commercialBreakFn.call(sdk, () => {
-        audioPausedByBreak = true;
         onPauseAudio();
       });
     } catch {
@@ -119,12 +118,7 @@ export async function runCommercialBreak(
     } finally {
       isAdPlaying = false;
       activeBreakPromise = null;
-      if (audioPausedByBreak) {
-        onResumeAudio();
-      } else {
-        // Ensure audio stays cleanly resumed even if onStart never fired
-        onResumeAudio();
-      }
+      onResumeAudio();
     }
   })();
 

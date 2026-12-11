@@ -163,6 +163,7 @@ let chaosVisitCount = 0;
 let selectedSoloCharacter: CharacterId = 'apex';
 let activeTournament: TournamentState | null = null;
 let championshipFanfarePlayed = false;
+let hasStartedAnyRace = false;
 let syncingAudioSettings = false;
 let lastKnownMuted = initialSettings.muted;
 
@@ -257,6 +258,7 @@ function enterGridShowcase(slotOrChar: number | CharacterId, explicitLineup?: Li
 
 function launchCurrentTournamentRound(): void {
   if (!activeTournament) return;
+  hasStartedAnyRace = true;
   chaosState = null;
   skillViews.clearTransientVfx();
   const roundSpec = getCurrentTournamentTrack(activeTournament);
@@ -301,6 +303,30 @@ async function triggerCommercialBreakSafe(): Promise<void> {
       audioEngine.setExternalSuspend('ad', false);
     },
   );
+}
+
+async function launchSoloRaceWithGate(
+  selectedChar: CharacterId,
+  selectedTrackId: TrackId,
+): Promise<void> {
+  if (isPokiAdPlaying() || rotateLocked) return;
+  if (hasStartedAnyRace) {
+    await triggerCommercialBreakSafe();
+  }
+  selectedSoloCharacter = selectedChar;
+  switchActiveTrack(selectedTrackId);
+  restartSoloRace(selectedChar);
+}
+
+async function launchChampionshipWithGate(
+  playerChar: CharacterId,
+  ruleset: TournamentRuleset,
+): Promise<void> {
+  if (isPokiAdPlaying() || rotateLocked) return;
+  if (hasStartedAnyRace) {
+    await triggerCommercialBreakSafe();
+  }
+  startNewChampionship(playerChar, ruleset);
 }
 
 async function replayCurrentRaceWithBreak(): Promise<void> {
@@ -485,7 +511,7 @@ const tournamentSetup = new TournamentSetup(
     },
     onStartChampionship: (characterId, ruleset) => {
       tryLockLandscapeOrientation();
-      startNewChampionship(characterId, ruleset);
+      void launchChampionshipWithGate(characterId, ruleset);
     },
     onBack: () => {
       screenManager.pop();
@@ -537,9 +563,7 @@ const charSelect = new CharacterSelect(
     },
     onStart: (selectedChar, selectedTrackId) => {
       tryLockLandscapeOrientation();
-      selectedSoloCharacter = selectedChar;
-      switchActiveTrack(selectedTrackId);
-      restartSoloRace(selectedChar);
+      void launchSoloRaceWithGate(selectedChar, selectedTrackId);
     },
     onBack: () => {
       screenManager.pop();
@@ -559,6 +583,7 @@ screenManager.register(resultsScreen);
 screenManager.setPauseHandler(() => {
   requestPauseFromInput();
 });
+screenManager.setInputBlockedCheck(() => isPokiAdPlaying() || rotateLocked);
 
 const debugHud = new DebugHud(appRoot);
 const rotateOverlay = new RotateOverlay(appRoot);
@@ -698,6 +723,7 @@ window.addEventListener('blur', () => {
 });
 
 function restartSoloRace(nextChar?: CharacterId): void {
+  hasStartedAnyRace = true;
   chaosState = null;
   activeTournament = null;
   championshipFanfarePlayed = false;
