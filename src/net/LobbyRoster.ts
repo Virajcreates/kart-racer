@@ -8,8 +8,10 @@ import {
 import type {
   MatchSeat,
   MatchSlotAssignment,
+  MatchState,
   PlayerLobbyState,
 } from './Protocol.ts';
+import type { TournamentRosterEntry } from '../sim/TournamentSim.ts';
 
 export interface LobbyClaimOverride {
   readonly userId: string;
@@ -218,4 +220,30 @@ export function reconcileHostLobbySeats(params: {
     seats[3].characterId,
   ];
   return { seats, slots, lineup, claimAccepted };
+}
+
+export function buildTournamentRosterFromSeats(
+  seats: readonly MatchSeat[],
+  localUserId: string,
+): TournamentRosterEntry[] {
+  return seats.map((seat) => ({
+    seatIndex: seat.slot,
+    characterId: seat.characterId,
+    displayName: seat.name,
+    isBot: !seat.connected || !seat.userId,
+    isLocalPlayer: Boolean(seat.connected && seat.userId === localUserId),
+  }));
+}
+
+export function canAcceptUserInMatch(
+  match: Readonly<MatchState> | null | undefined,
+  userId: string,
+): boolean {
+  if (!match) return true;
+  const inTournamentSeason =
+    match.matchMode === 'tournament' &&
+    (match.phase !== 'lobby' || Boolean(match.roundLoading) || Boolean(match.tournament));
+  if (!inTournamentSeason) return true;
+  if (match.hostUserId && match.hostUserId === userId) return true;
+  return match.slots.some((s) => !s.isBot && s.userId === userId);
 }

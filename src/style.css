@@ -2916,3 +2916,152 @@ kbd {
     font-size: 36px;
   }
 }
+
+/* ============================================================
+   ONLINE F1 CHAMPIONSHIP LOBBY, LOADING & GUEST STATUS
+   ============================================================ */
+
+.title-notice-banner {
+  margin-bottom: 12px;
+  padding: 9px 14px;
+  background: rgba(127, 29, 29, 0.92);
+  border: 2px solid #f87171;
+  box-shadow: 4px 4px 0 #050811;
+  transform: skewX(-8deg);
+  color: #fee2e2;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.room-mode-bar {
+  margin-bottom: 10px;
+}
+
+.room-mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.room-mode-btn {
+  padding: 9px 12px;
+  background: var(--asphalt-card);
+  border: 2px solid rgba(248, 250, 252, 0.22);
+  box-shadow: 3px 3px 0 #050811;
+  transform: skewX(-8deg);
+  color: var(--slate-text);
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.room-mode-btn > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transform: skewX(8deg);
+}
+
+.room-mode-btn:hover:not(:disabled),
+.room-mode-btn:focus-visible:not(:disabled) {
+  border-color: var(--gold);
+  color: var(--white);
+  transform: skewX(-8deg) translateY(-2px);
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.room-mode-btn.is-selected {
+  border-color: var(--cyan);
+  background: rgba(0, 245, 255, 0.15);
+  color: var(--white);
+}
+
+.room-mode-btn.is-champ-mode.is-selected {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.22) 0%, rgba(18, 25, 42, 0.96) 80%);
+  color: var(--gold);
+}
+
+.room-mode-btn:disabled {
+  cursor: default;
+  opacity: 0.88;
+}
+
+.champ-calendar-strip.is-compact {
+  margin-bottom: 10px;
+  gap: 5px;
+}
+
+.champ-cal-chip.is-compact {
+  padding: 5px 7px;
+  font-size: 9px;
+}
+
+.champ-ruleset-grid.is-compact {
+  margin-bottom: 12px;
+  gap: 8px;
+}
+
+.champ-ruleset-grid.is-compact .champ-rule-btn {
+  padding: 8px 12px;
+}
+
+.champ-ruleset-grid.is-compact .champ-rule-btn:disabled {
+  cursor: default;
+  opacity: 0.88;
+}
+
+.results-guest-wait {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 7px 14px;
+  background: rgba(14, 165, 233, 0.14);
+  border: 2px solid var(--cyan);
+  color: #cffafe;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.f1-row.is-dnf .f1-time {
+  color: #fca5a5;
+}
+
+#round-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 215;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 17, 0.72);
+  pointer-events: auto;
+}
+
+.round-loading-plate {
+  position: relative;
+  min-width: min(460px, 90vw);
+  padding: 20px 26px;
+  background: rgba(11, 16, 27, 0.96);
+  border: 2px solid var(--gold);
+  box-shadow: 6px 6px 0 #050811;
+  transform: skewX(-8deg);
+  text-align: center;
+}
+
+.round-loading-text {
+  margin-top: 8px;
+  transform: skewX(8deg);
+  font-family: var(--font-display);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+  text-shadow: 2px 2px 0 #050811;
+}

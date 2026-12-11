@@ -14,9 +14,9 @@ import {
 } from '../sim/RaceSim.ts';
 import type { SkillEvent } from '../sim/SkillSystem.ts';
 import {
-  F1_POINTS_TABLE,
   FASTEST_LAP_BONUS,
   getCurrentTournamentTrack,
+  getPointsTableForGridSize,
   isTournamentComplete,
   sortTournamentStandings,
   TOURNAMENT_CALENDAR,
@@ -100,6 +100,7 @@ export class RaceHud {
   private readonly resultsSubEl: HTMLElement;
   private readonly resultsTitleEl: HTMLElement;
   private readonly resultsCountdownEl: HTMLDivElement;
+  private readonly resultsGuestWaitEl: HTMLDivElement;
   private readonly resultsBodyEl: HTMLElement;
   private readonly resultsF1WrapEl: HTMLDivElement;
   private readonly nextRoundBtnEl: HTMLButtonElement;
@@ -107,6 +108,8 @@ export class RaceHud {
   private readonly restartBtnEl: HTMLButtonElement;
   private readonly changeRacerBtnEl: HTMLButtonElement;
   private readonly exitTitleBtnEl: HTMLButtonElement;
+  private readonly roundLoadingOverlayEl: HTMLDivElement;
+  private readonly roundLoadingTextEl: HTMLElement;
 
   private hudVisible = false;
   private resultsOpen = false;
@@ -134,6 +137,8 @@ export class RaceHud {
   private lastResultsSub = '';
   private lastResultsRank = -1;
   private lastResultsCountdown = '';
+  private lastGuestWaitText = '';
+  private lastRoundLoadingText = '';
   private lastResultsLocked: boolean | null = null;
   private lastResultsModeKey = '';
   private lapBannerTimer = 0;
@@ -322,6 +327,7 @@ export class RaceHud {
         <div class="results-countdown-pill" id="results-countdown-pill" style="display:none"></div>
         <div class="results-table" id="results-body"></div>
         <div class="results-f1-wrap" id="results-f1-wrap" style="display:none"></div>
+        <div class="results-guest-wait" id="results-guest-wait" style="display:none"></div>
         <div class="results-actions">
           <button type="button" class="gp-hero-btn is-champ" id="results-next-round" style="display:none"><span>NEXT ROUND</span></button>
           <button type="button" class="gp-hero-btn is-champ" id="results-new-champ" style="display:none"><span>${UI_ICONS.trophy} NEW CHAMPIONSHIP</span></button>
@@ -335,6 +341,19 @@ export class RaceHud {
     this.resultsCardEl = this.resultsOverlayEl.querySelector('.results-card')!;
     this.resultsSubEl = this.resultsOverlayEl.querySelector('#results-sub')!;
     this.resultsCountdownEl = this.resultsOverlayEl.querySelector('#results-countdown-pill')!;
+    this.resultsGuestWaitEl = this.resultsOverlayEl.querySelector('#results-guest-wait')!;
+
+    this.roundLoadingOverlayEl = document.createElement('div');
+    this.roundLoadingOverlayEl.id = 'round-loading-overlay';
+    this.roundLoadingOverlayEl.style.display = 'none';
+    this.roundLoadingOverlayEl.innerHTML = `
+      <div class="round-loading-plate">
+        <div class="sheet-checker" aria-hidden="true"></div>
+        <div class="round-loading-text" id="round-loading-text">LOADING ROUND 1/5...</div>
+      </div>
+    `;
+    container.appendChild(this.roundLoadingOverlayEl);
+    this.roundLoadingTextEl = this.roundLoadingOverlayEl.querySelector('#round-loading-text')!;
 
     this.lapValueEl = this.topLeftEl.querySelector('#race-lap-val')!;
     this.timeValueEl = this.topLeftEl.querySelector('#race-time-val')!;
@@ -478,6 +497,20 @@ export class RaceHud {
     }
   }
 
+  public setRoundLoading(loading: boolean, roundNumber = 1, trackName = ''): void {
+    const nextText = loading
+      ? `LOADING ROUND ${roundNumber}/${TOURNAMENT_CALENDAR.length}${trackName ? ` — ${trackName.toUpperCase()}` : ''}...`
+      : '';
+    if (nextText === this.lastRoundLoadingText) return;
+    this.lastRoundLoadingText = nextText;
+    if (loading) {
+      this.roundLoadingTextEl.textContent = nextText;
+      this.roundLoadingOverlayEl.style.display = 'flex';
+    } else {
+      this.roundLoadingOverlayEl.style.display = 'none';
+    }
+  }
+
   public setNetworkStatus(role: NetRole, humanCount: number, isTournament = false): void {
     this.netRole = role;
     this.humanCount = humanCount;
@@ -494,11 +527,13 @@ export class RaceHud {
 
     if (role === 'guest') {
       this.restartBtnEl.style.display = 'none';
-      this.changeRacerBtnEl.innerHTML = '<span>LEAVE TO MENU</span>';
+      this.changeRacerBtnEl.style.display = 'inline-flex';
+      this.changeRacerBtnEl.innerHTML = isTournament ? '<span>LEAVE ROOM</span>' : '<span>LEAVE TO MENU</span>';
       this.exitTitleBtnEl.style.display = 'none';
     } else if (role === 'host') {
-      this.restartBtnEl.style.display = 'inline-flex';
-      this.changeRacerBtnEl.innerHTML = '<span>BACK TO LOBBY</span>';
+      this.restartBtnEl.style.display = isTournament ? 'none' : 'inline-flex';
+      this.changeRacerBtnEl.style.display = 'inline-flex';
+      this.changeRacerBtnEl.innerHTML = isTournament ? '<span>RETURN TO LOBBY</span>' : '<span>BACK TO LOBBY</span>';
       this.exitTitleBtnEl.style.display = 'none';
     } else if (isTournament) {
       this.restartBtnEl.style.display = 'none';
@@ -536,6 +571,7 @@ export class RaceHud {
     this.lastResultsSub = '';
     this.lastResultsRank = -1;
     this.lastResultsCountdown = '';
+    this.lastGuestWaitText = '';
     this.lastResultsLocked = null;
     this.lastResultsModeKey = '';
     this.lapBannerTimer = 0;
@@ -552,6 +588,7 @@ export class RaceHud {
     this.speedLinesEl.style.opacity = '0';
     this.hitFlashEl.style.opacity = '0';
     this.resultsCountdownEl.style.display = 'none';
+    this.resultsGuestWaitEl.style.display = 'none';
     this.resultsF1WrapEl.style.display = 'none';
     this.resultsBodyEl.style.display = 'flex';
     this.resultsCardEl.classList.remove('is-f1');
@@ -881,7 +918,8 @@ export class RaceHud {
       const roundSpec = getCurrentTournamentTrack(tournament);
       const trackMeta = TRACKS_BY_ID[roundSpec.trackId];
       const rulesLabel = tournament.ruleset === 'no_skills' ? 'PURE GP' : 'COMBAT GP';
-      nextTourneyPill = `ROUND ${roundSpec.roundNumber}/${TOURNAMENT_CALENDAR.length} • ${trackMeta.name.toUpperCase()} • ${rulesLabel}`;
+      const netPrefix = state.isOnlineMatch ? 'ONLINE • ' : '';
+      nextTourneyPill = `${netPrefix}ROUND ${roundSpec.roundNumber}/${TOURNAMENT_CALENDAR.length} • ${trackMeta.name.toUpperCase()} • ${rulesLabel}`;
     }
     if (nextTourneyPill !== this.lastTournamentPillText) {
       this.lastTournamentPillText = nextTourneyPill;
@@ -1116,7 +1154,9 @@ export class RaceHud {
       this.resultsOpen = true;
       this.resultsOverlayEl.style.display = 'flex';
       if (tournament) {
-        if (isTournamentComplete(tournament)) {
+        if (this.netRole === 'guest') {
+          this.changeRacerBtnEl.focus();
+        } else if (isTournamentComplete(tournament)) {
           this.newChampBtnEl.focus();
         } else {
           this.nextRoundBtnEl.focus();
@@ -1139,6 +1179,8 @@ export class RaceHud {
         this.resultsCardEl.classList.remove('is-f1');
         this.resultsBodyEl.style.display = 'flex';
         this.resultsF1WrapEl.style.display = 'none';
+        this.resultsGuestWaitEl.style.display = 'none';
+        this.lastGuestWaitText = '';
         this.nextRoundBtnEl.style.display = 'none';
         this.newChampBtnEl.style.display = 'none';
         this.setNetworkStatus(this.netRole, this.humanCount, false);
@@ -1229,39 +1271,89 @@ export class RaceHud {
     const roundSpec = getCurrentTournamentTrack(tournament);
     const trackMeta = TRACKS_BY_ID[roundSpec.trackId];
     const rulesLabel = tournament.ruleset === 'no_skills' ? 'PURE GP' : 'COMBAT GP';
+    const isOnline = state.isOnlineMatch || this.netRole !== 'offline';
+    const isGuest = this.netRole === 'guest';
+    const isHost = this.netRole === 'host';
 
-    const modeKey = complete
-      ? 'f1-final'
-      : `f1-round-${tournament.currentRoundIndex}`;
+    const modeKey = `${this.netRole}:${isOnline ? 1 : 0}:${
+      complete ? 'f1-final' : `f1-round-${tournament.currentRoundIndex}`
+    }`;
     if (this.lastResultsModeKey !== modeKey) {
       this.lastResultsModeKey = modeKey;
       this.resultsCardEl.classList.add('is-f1');
       this.resultsBodyEl.style.display = 'none';
       this.resultsF1WrapEl.style.display = 'block';
-      this.resultsCountdownEl.style.display = 'none';
-      this.restartBtnEl.style.display = 'none';
-      this.changeRacerBtnEl.style.display = 'none';
-      this.exitTitleBtnEl.style.display = 'inline-flex';
+      this.setNetworkStatus(this.netRole, this.humanCount, true);
+
       if (complete) {
         this.nextRoundBtnEl.style.display = 'none';
-        this.newChampBtnEl.style.display = 'inline-flex';
-        this.newChampBtnEl.focus();
+        this.newChampBtnEl.style.display = isGuest ? 'none' : 'inline-flex';
+        if (!isGuest) {
+          this.newChampBtnEl.focus();
+        } else {
+          this.changeRacerBtnEl.focus();
+        }
       } else {
         const nextRoundSpec = TOURNAMENT_CALENDAR[tournament.currentRoundIndex + 1];
         const nextTrack = nextRoundSpec ? TRACKS_BY_ID[nextRoundSpec.trackId] : null;
         this.nextRoundBtnEl.innerHTML = nextTrack
           ? `<span>NEXT ROUND: ${nextTrack.name.toUpperCase()}</span>`
           : `<span>VIEW FINAL CEREMONY</span>`;
-        this.nextRoundBtnEl.style.display = 'inline-flex';
+        this.nextRoundBtnEl.style.display = isGuest ? 'none' : 'inline-flex';
         this.newChampBtnEl.style.display = 'none';
-        this.nextRoundBtnEl.focus();
+        if (!isGuest) {
+          this.nextRoundBtnEl.focus();
+        } else {
+          this.changeRacerBtnEl.focus();
+        }
       }
+    }
+
+    const waitingOnline = isOnline && state.phase !== 'finished';
+    const nextCountdownText = waitingOnline
+      ? `FINISHING IN ${
+          state.finishCountdown !== null
+            ? Math.max(0, Math.ceil(state.finishCountdown))
+            : 15
+        }S — FRIENDS STILL ON TRACK`
+      : '';
+    if (nextCountdownText !== this.lastResultsCountdown) {
+      this.lastResultsCountdown = nextCountdownText;
+      if (nextCountdownText) {
+        this.resultsCountdownEl.textContent = nextCountdownText;
+        this.resultsCountdownEl.style.display = 'inline-flex';
+      } else {
+        this.resultsCountdownEl.style.display = 'none';
+      }
+    }
+
+    const nextGuestWait = isGuest
+      ? complete
+        ? 'WAITING FOR HOST...'
+        : `WAITING FOR HOST TO START ROUND ${Math.min(TOURNAMENT_CALENDAR.length, roundSpec.roundNumber + 1)}...`
+      : '';
+    if (nextGuestWait !== this.lastGuestWaitText) {
+      this.lastGuestWaitText = nextGuestWait;
+      if (nextGuestWait) {
+        this.resultsGuestWaitEl.textContent = nextGuestWait;
+        this.resultsGuestWaitEl.style.display = 'inline-flex';
+      } else {
+        this.resultsGuestWaitEl.style.display = 'none';
+      }
+    }
+
+    const lockHostActions = isHost && (waitingOnline || !tournament.roundRecorded);
+    if (this.lastResultsLocked !== lockHostActions) {
+      this.lastResultsLocked = lockHostActions;
+      this.nextRoundBtnEl.disabled = lockHostActions;
+      this.newChampBtnEl.disabled = lockHostActions;
+      this.changeRacerBtnEl.disabled = lockHostActions;
     }
 
     if (complete) {
       const playerIdx = tournament.standings.findIndex((s) => s.isPlayer);
       const champRank = playerIdx >= 0 ? playerIdx + 1 : 1;
-      const nextSub = `F1 WORLD CHAMPIONSHIP FINAL STANDINGS • ${rulesLabel}`;
+      const nextSub = `${isOnline ? 'ONLINE ' : ''}F1 WORLD CHAMPIONSHIP FINAL STANDINGS • ${rulesLabel}`;
       if (nextSub !== this.lastResultsSub) {
         this.lastResultsSub = nextSub;
         this.resultsSubEl.textContent = nextSub;
@@ -1280,7 +1372,7 @@ export class RaceHud {
       }
 
       const finalSig = `final:${tournament.standings
-        .map((s) => `${s.characterId}:${s.points}:${s.wins}:${s.fastestLaps}:${s.roundRanks.join(',')}`)
+        .map((s) => `${s.seatIndex}:${s.characterId}:${s.name}:${s.isBot ? 1 : 0}:${s.points}:${s.wins}:${s.fastestLaps}:${s.roundRanks.join(',')}`)
         .join('|')}`;
       if (finalSig !== this.lastResultsSig) {
         this.lastResultsSig = finalSig;
@@ -1334,11 +1426,12 @@ export class RaceHud {
       return;
     }
 
-    // Rounds 1-4 (or Round 5 before all bots cross): Live Round Result + Live Championship Standings
+    // Rounds 1-4 (or Round 5 before all racers finish): Live Round Result + Live Championship Standings
+    const pointsTable = getPointsTableForGridSize(tournament.standings.length);
     const roundResults: RoundDriverResult[] = tournament.roundRecorded
       ? tournament.lastRoundResults
       : snapshotRoundStandings(state).map((entry) => {
-          const basePoints = F1_POINTS_TABLE[entry.rank - 1] ?? 0;
+          const basePoints = pointsTable[entry.rank - 1] ?? 0;
           const fastestLapPoints = entry.gotFastestLap ? FASTEST_LAP_BONUS : 0;
           return {
             ...entry,
@@ -1352,7 +1445,9 @@ export class RaceHud {
       ? tournament.standings
       : sortTournamentStandings(
           tournament.standings.map((d) => {
-            const rr = roundResults.find((x) => x.characterId === d.characterId);
+            const rr =
+              roundResults.find((x) => x.slot === d.seatIndex) ??
+              roundResults.find((x) => x.characterId === d.characterId);
             const deltaPts = rr?.pointsEarned ?? 0;
             const winInc = rr && rr.rank === 1 ? 1 : 0;
             const podInc = rr && rr.rank <= 3 ? 1 : 0;
@@ -1374,7 +1469,7 @@ export class RaceHud {
 
     const playerRound = roundResults.find((r) => r.isPlayer);
     const pRank = playerRound?.rank ?? 1;
-    const nextSub = `ROUND ${roundSpec.roundNumber} / ${TOURNAMENT_CALENDAR.length} • ${trackMeta.name.toUpperCase()} • ${rulesLabel}`;
+    const nextSub = `${isOnline ? 'ONLINE • ' : ''}ROUND ${roundSpec.roundNumber} / ${TOURNAMENT_CALENDAR.length} • ${trackMeta.name.toUpperCase()} • ${rulesLabel}`;
     if (nextSub !== this.lastResultsSub) {
       this.lastResultsSub = nextSub;
       this.resultsSubEl.textContent = nextSub;
@@ -1382,7 +1477,9 @@ export class RaceHud {
     const nextTitle =
       pRank === 1
         ? `R${roundSpec.roundNumber} VICTORY! (+${playerRound?.pointsEarned ?? 25} PTS)`
-        : `R${roundSpec.roundNumber}: ${formatOrdinal(pRank)} PLACE (+${playerRound?.pointsEarned ?? 0} PTS)`;
+        : playerRound?.dnf
+          ? `R${roundSpec.roundNumber}: ${formatOrdinal(pRank)} — DNF (+${playerRound.pointsEarned} PTS)`
+          : `R${roundSpec.roundNumber}: ${formatOrdinal(pRank)} PLACE (+${playerRound?.pointsEarned ?? 0} PTS)`;
     if (nextTitle !== this.lastResultsTitle) {
       this.lastResultsTitle = nextTitle;
       this.resultsTitleEl.textContent = nextTitle;
@@ -1393,22 +1490,25 @@ export class RaceHud {
     }
 
     const sig = `r:${tournament.currentRoundIndex}:${tournament.roundRecorded ? 1 : 0}:${roundResults
-      .map((r) => `${r.characterId}:${r.rank}:${r.finished ? r.finishTime.toFixed(2) : 'R'}:${r.gotFastestLap ? 1 : 0}`)
-      .join('|')}`;
+      .map((r) => `${r.slot}:${r.characterId}:${r.name}:${r.rank}:${r.dnf ? 'D' : r.finished ? r.finishTime.toFixed(2) : 'R'}:${r.gotFastestLap ? 1 : 0}`)
+      .join('|')}:${liveStandings.map((d) => `${d.seatIndex}:${d.name}:${d.points}`).join(',')}`;
     if (sig !== this.lastResultsSig) {
       this.lastResultsSig = sig;
       const leaderPts = liveStandings[0]?.points ?? 0;
 
       const roundRowsHtml = roundResults
         .map((r) => {
-          const racer = state.racers.find((rc) => rc.profile.characterId === r.characterId);
+          const racer =
+            state.racers[r.slot] ??
+            state.racers.find((rc) => rc.profile.characterId === r.characterId);
           const colorCss = racer ? hexToCss(racer.profile.colorHex) : '#f8fafc';
-          const timeText = r.finished ? formatRaceTime(r.finishTime) : 'RACING...';
+          const timeText = r.dnf ? 'DNF' : r.finished ? formatRaceTime(r.finishTime) : 'RACING...';
+          const statusClass = r.dnf ? 'is-dnf' : r.finished ? '' : 'is-racing';
           const flBadge = r.gotFastestLap
             ? '<span class="f1-fl-badge">FL +1</span>'
             : '';
           return `
-            <div class="f1-row ${r.isPlayer ? 'is-you' : ''} ${r.finished ? '' : 'is-racing'}" data-rank="${r.rank}">
+            <div class="f1-row ${r.isPlayer ? 'is-you' : ''} ${statusClass}" data-rank="${r.rank}">
               <span class="f1-pos">${formatOrdinal(r.rank)}</span>
               <span class="standing-dot" style="background:${colorCss}"></span>
               <span class="f1-driver">${r.name.toUpperCase()}${r.isPlayer ? ' (YOU)' : ''}</span>
@@ -1463,5 +1563,6 @@ export class RaceHud {
     window.clearTimeout(this.rankPopTimeout);
     this.hudLayerEl.remove();
     this.muteToastEl.remove();
+    this.roundLoadingOverlayEl.remove();
   }
 }

@@ -95,6 +95,7 @@ export interface RaceState {
 export interface RaceCreateOptions {
   readonly skillsEnabled?: boolean;
   readonly gridOrder?: readonly CharacterId[];
+  readonly gridOrderSlots?: readonly number[];
 }
 
 export interface RoundStandingEntry {
@@ -104,6 +105,7 @@ export interface RoundStandingEntry {
   readonly isPlayer: boolean;
   readonly rank: number;
   readonly finished: boolean;
+  readonly dnf: boolean;
   readonly finishTime: number;
   readonly bestLapTime: number | null;
   readonly gotFastestLap: boolean;
@@ -169,7 +171,9 @@ export function createRaceState(
   const racers: RacerEntry[] = lineup.map((characterId, idx) => {
     const profile = RACER_BY_CHARACTER_ID[characterId] ?? RACER_ROSTER[idx];
     const isBot = idx !== clampedSlot;
-    const kart = createKartState(profile.id, track, idx);
+    const mappedGridIdx = options?.gridOrderSlots ? options.gridOrderSlots.indexOf(idx) : idx;
+    const gridIdx = mappedGridIdx >= 0 ? mappedGridIdx : idx;
+    const kart = createKartState(profile.id, track, gridIdx);
     const aiState = createBotAIState(profile.id, kart.trackQuery.s);
     return {
       profile,
@@ -184,7 +188,7 @@ export function createRaceState(
       currentLap: 1,
       nextCheckpoint: 1,
       raceProgress: computeRaceProgress(kart, 0, 1),
-      rank: idx + 1,
+      rank: gridIdx + 1,
       finished: false,
       finishTime: null,
       dnf: false,
@@ -315,7 +319,11 @@ export function resetRace(
     ? normalizeLineup(sourceLineup, state.lineup, Math.max(4, Math.min(5, sourceLineup.length)))
     : state.lineup;
   const skillsEnabled = options?.skillsEnabled ?? true;
-  const fresh = createRaceState(state.track, slot, lineup, { skillsEnabled });
+  const fresh = createRaceState(state.track, slot, lineup, {
+    skillsEnabled,
+    gridOrder: options?.gridOrder,
+    gridOrderSlots: options?.gridOrderSlots,
+  });
   state.lineup = fresh.lineup;
   state.playerSlot = fresh.playerSlot;
   state.playerId = fresh.playerId;
@@ -514,12 +522,17 @@ export function snapshotRoundStandings(state: Readonly<RaceState>): RoundStandin
     return b.progress - a.progress;
   });
 
-  let fastestSlot = state.fastestLapSlot;
-  if (fastestSlot === null) {
+  let fastestSlot: number | null = null;
+  if (
+    state.fastestLapSlot !== null &&
+    state.racers[state.fastestLapSlot]?.bestLapTime !== null
+  ) {
+    fastestSlot = state.fastestLapSlot;
+  } else {
     let bestTime = Infinity;
     for (let i = 0; i < state.racers.length; i++) {
       const bt = state.racers[i].bestLapTime;
-      if (bt !== null && bt < bestTime) {
+      if (bt !== null && Number.isFinite(bt) && bt < bestTime) {
         bestTime = bt;
         fastestSlot = i;
       }
@@ -551,10 +564,11 @@ export function snapshotRoundStandings(state: Readonly<RaceState>): RoundStandin
     return {
       slot: it.slot,
       characterId: it.racer.profile.characterId,
-      name: it.racer.profile.name,
+      name: state.isOnlineMatch ? it.racer.displayName : it.racer.profile.name,
       isPlayer: it.racer.profile.id === state.playerId,
       rank,
       finished: it.racer.finished,
+      dnf: it.racer.dnf,
       finishTime: resolvedFinishTime,
       bestLapTime: it.racer.bestLapTime,
       gotFastestLap: fastestSlot !== null && it.slot === fastestSlot && it.racer.bestLapTime !== null,

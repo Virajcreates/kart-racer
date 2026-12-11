@@ -2,9 +2,11 @@ import type { CharacterId, LineupTuple } from '../config/raceConfig.ts';
 import type { TrackId } from '../config/tracks.ts';
 import type { DriftTier } from '../sim/KartSim.ts';
 import type { RacePhase } from '../sim/RaceSim.ts';
+import type { TournamentRuleset, TournamentSnapshot } from '../sim/TournamentSim.ts';
 
 export type NetRole = 'offline' | 'host' | 'guest';
 export type MatchPhase = 'lobby' | RacePhase;
+export type MatchMode = 'single' | 'tournament';
 
 export interface PlayerLobbyState {
   userId: string;
@@ -51,17 +53,29 @@ export interface MatchStanding {
 
 export interface MatchState {
   phase: MatchPhase;
+  matchMode?: MatchMode;
+  tournamentRuleset?: TournamentRuleset;
+  hostUserId?: string;
   trackId: TrackId;
   lineup?: LineupTuple;
+  gridOrderSlots?: number[];
   lobbyVersion?: number;
   countdownTimer: number;
   goBannerTimer: number;
   raceElapsed: number;
   finishCountdown: number | null;
   raceSeq: number;
+  roundLoading?: boolean;
+  loadingRoundIndex?: number;
+  tournament?: TournamentSnapshot | null;
   seats?: MatchSeat[];
   slots: MatchSlotAssignment[];
   standings: MatchStanding[];
+}
+
+export interface RoundReadyMsg {
+  roundIndex: number;
+  raceSeq: number;
 }
 
 export interface KartPoseMsg {

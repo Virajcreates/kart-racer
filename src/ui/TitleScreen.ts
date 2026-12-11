@@ -24,11 +24,13 @@ export class TitleScreen implements GameScreen {
   private readonly multiBtn: HTMLButtonElement;
   private readonly manualBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
+  private readonly noticeEl: HTMLDivElement;
   private readonly audioHintEl: HTMLDivElement;
   private readonly audio: AudioEngine;
   private readonly callbacks: TitleScreenCallbacks;
   private lastFocusedBtn: HTMLButtonElement;
   private unsubUnlock: (() => void) | null = null;
+  private noticeTimeout = 0;
 
   constructor(
     container: HTMLElement,
@@ -54,6 +56,8 @@ export class TitleScreen implements GameScreen {
           </h1>
           <div class="emblem-tag">ARCADE GRAND PRIX &bull; 4-PLAYER P2P</div>
         </header>
+
+        <div class="title-notice-banner" id="title-notice-banner" style="display:none" role="status"></div>
 
         <nav class="title-menu" aria-label="Main Menu">
           <button type="button" class="arcade-rail-btn is-primary" id="title-btn-play">
@@ -124,6 +128,7 @@ export class TitleScreen implements GameScreen {
     this.multiBtn = this.root.querySelector('#title-btn-multi')!;
     this.manualBtn = this.root.querySelector('#title-btn-manual')!;
     this.settingsBtn = this.root.querySelector('#title-btn-settings')!;
+    this.noticeEl = this.root.querySelector('#title-notice-banner')!;
     this.audioHintEl = this.root.querySelector('#title-audio-hint')!;
     this.lastFocusedBtn = this.playBtn;
 
@@ -193,7 +198,24 @@ export class TitleScreen implements GameScreen {
     return false;
   }
 
+  public showNotice(msg: string, durationSec = 6.0): void {
+    window.clearTimeout(this.noticeTimeout);
+    this.noticeEl.textContent = msg;
+    this.noticeEl.style.display = 'flex';
+    if (durationSec > 0) {
+      this.noticeTimeout = window.setTimeout(() => {
+        this.clearNotice();
+      }, durationSec * 1000);
+    }
+  }
+
+  public clearNotice(): void {
+    window.clearTimeout(this.noticeTimeout);
+    this.noticeEl.style.display = 'none';
+  }
+
   public dispose(): void {
+    window.clearTimeout(this.noticeTimeout);
     this.unsubUnlock?.();
     this.root.remove();
   }

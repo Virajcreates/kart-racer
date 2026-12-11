@@ -30,6 +30,7 @@ import type {
   MatchState,
   NetRole,
   PlayerLobbyState,
+  RoundReadyMsg,
   SkillReqMsg,
   WorldSnapMsg,
 } from './Protocol.ts';
@@ -46,6 +47,7 @@ export type RoomEventCallbacks = {
   onPlayersChanged?: (players: Readonly<Record<string, PlayerLobbyState>>) => void;
   onMatchStateChanged?: (match: MatchState) => void;
   onLobbyClaim?: (msg: LobbyClaimMsg, userId: string, peerId: string) => void;
+  onRoundReady?: (msg: RoundReadyMsg, userId: string, peerId: string) => void;
   onKartPose?: (msg: KartPoseMsg, userId: string, peerId: string) => void;
   onSkillReq?: (msg: SkillReqMsg, userId: string, peerId: string) => void;
   onWorldSnap?: (msg: WorldSnapMsg, userId: string, peerId: string) => void;
@@ -166,14 +168,21 @@ function createInitialMatchState(
   });
   return {
     phase: 'lobby',
+    matchMode: 'single',
+    tournamentRuleset: 'skills',
+    hostUserId,
     trackId: 'sunset_circuit',
     lineup,
+    gridOrderSlots: [0, 1, 2, 3],
     lobbyVersion: 1,
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,
     finishCountdown: null,
     raceSeq: 0,
+    roundLoading: false,
+    loadingRoundIndex: 0,
+    tournament: null,
     seats,
     slots: lineup.map((characterId, idx) => {
       const racer = RACER_BY_CHARACTER_ID[characterId];
@@ -212,6 +221,7 @@ export class RoomManager {
   private playerState: UserState<PlayerLobbyState> | null = null;
   private matchState: SharedState<MatchState | null> | null = null;
   private lobbyClaimAction: MessageAction<LobbyClaimMsg> | null = null;
+  private roundReadyAction: MessageAction<RoundReadyMsg> | null = null;
   private kartPoseAction: MessageAction<KartPoseMsg> | null = null;
   private skillReqAction: MessageAction<SkillReqMsg> | null = null;
   private worldSnapAction: MessageAction<WorldSnapMsg> | null = null;
@@ -383,6 +393,7 @@ export class RoomManager {
       roles: ['admin'],
     });
     this.lobbyClaimAction = room.makeAction<LobbyClaimMsg>('lobbyClaim');
+    this.roundReadyAction = room.makeAction<RoundReadyMsg>('roundReady');
     this.kartPoseAction = room.makeAction<KartPoseMsg>('kartPose');
     this.skillReqAction = room.makeAction<SkillReqMsg>('skillReq');
     this.worldSnapAction = room.makeAction<WorldSnapMsg>('worldSnap');
@@ -413,6 +424,14 @@ export class RoomManager {
         this.rxCountWindow += 1;
         this.userToPeer.set(ctx.userId, ctx.peerId);
         this.callbacks.onLobbyClaim?.(msg, ctx.userId, ctx.peerId);
+      }),
+    );
+
+    this.unsubs.push(
+      this.roundReadyAction.onMessage((msg, ctx) => {
+        this.rxCountWindow += 1;
+        this.userToPeer.set(ctx.userId, ctx.peerId);
+        this.callbacks.onRoundReady?.(msg, ctx.userId, ctx.peerId);
       }),
     );
 
@@ -489,6 +508,12 @@ export class RoomManager {
     void this.lobbyClaimAction.send(msg).catch(() => {});
   }
 
+  public sendRoundReady(msg: RoundReadyMsg): void {
+    if (!this.roundReadyAction) return;
+    this.txCountWindow += 1;
+    void this.roundReadyAction.send(msg).catch(() => {});
+  }
+
   public sendKartPose(msg: KartPoseMsg): void {
     if (!this.kartPoseAction) return;
     this.txCountWindow += 1;
@@ -540,6 +565,7 @@ export class RoomManager {
     this.playerState = null;
     this.matchState = null;
     this.lobbyClaimAction = null;
+    this.roundReadyAction = null;
     this.kartPoseAction = null;
     this.skillReqAction = null;
     this.worldSnapAction = null;

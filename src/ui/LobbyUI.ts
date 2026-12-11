@@ -8,8 +8,12 @@ import {
 } from '../config/raceConfig.ts';
 import type { SettingsStore } from '../config/settings.ts';
 import { SKILL_BY_RACER_ID } from '../config/skills.ts';
-import { TRACK_CATALOG, type TrackId } from '../config/tracks.ts';
-import type { MatchState, NetRole, PlayerLobbyState } from '../net/Protocol.ts';
+import { TRACK_CATALOG, TRACKS_BY_ID, type TrackId } from '../config/tracks.ts';
+import type { MatchMode, MatchState, NetRole, PlayerLobbyState } from '../net/Protocol.ts';
+import {
+  TOURNAMENT_CALENDAR,
+  type TournamentRuleset,
+} from '../sim/TournamentSim.ts';
 import { getSkillIconSvg, UI_ICONS } from './icons.ts';
 import {
   moveFocusInContainer,
@@ -34,6 +38,8 @@ export interface LobbyCallbacks {
   readonly onBackToTitle: () => void;
   readonly onCreateRoom: (playerName: string) => Promise<void>;
   readonly onJoinRoom: (roomId: string, playerName: string) => Promise<void>;
+  readonly onSelectMatchMode: (mode: MatchMode) => void;
+  readonly onSelectTournamentRuleset: (ruleset: TournamentRuleset) => void;
   readonly onSelectTrack: (trackId: TrackId) => void;
   readonly onSelectCharacter: (characterId: CharacterId) => void;
   readonly onToggleReady: () => void;
@@ -57,6 +63,7 @@ export class LobbyUI implements GameScreen {
   private readonly roleBadgeEl: HTMLElement;
   private readonly roomCodeTextEl: HTMLElement;
   private readonly copyInviteBtnEl: HTMLButtonElement;
+  private readonly roomModeBarEl: HTMLDivElement;
   private readonly roomTrackBarEl: HTMLDivElement;
   private readonly charPickerBarEl: HTMLDivElement;
   private readonly slotsGridEl: HTMLDivElement;
@@ -135,6 +142,7 @@ export class LobbyUI implements GameScreen {
             <button type="button" class="gp-action-btn small" id="btn-copy-invite"><span>COPY INVITE LINK</span></button>
           </div>
 
+          <div class="room-mode-bar" id="room-mode-bar"></div>
           <div class="room-track-bar" id="room-track-bar"></div>
           <div class="lobby-char-bar" id="lobby-char-bar"></div>
           <div class="room-slots-grid" id="room-slots-grid"></div>
@@ -164,6 +172,7 @@ export class LobbyUI implements GameScreen {
     this.roleBadgeEl = this.root.querySelector('#room-role-badge')!;
     this.roomCodeTextEl = this.root.querySelector('#room-code-text')!;
     this.copyInviteBtnEl = this.root.querySelector('#btn-copy-invite')!;
+    this.roomModeBarEl = this.root.querySelector('#room-mode-bar')!;
     this.roomTrackBarEl = this.root.querySelector('#room-track-bar')!;
     this.charPickerBarEl = this.root.querySelector('#lobby-char-bar')!;
     this.slotsGridEl = this.root.querySelector('#room-slots-grid')!;
@@ -355,36 +364,106 @@ export class LobbyUI implements GameScreen {
     role: NetRole,
   ): void {
     const activeTrackId: TrackId = match?.trackId ?? 'sunset_circuit';
+    const matchMode: MatchMode = match?.matchMode ?? 'single';
+    const tournamentRuleset: TournamentRuleset = match?.tournamentRuleset ?? 'skills';
     const isHost = role === 'host';
 
-    this.roomTrackBarEl.innerHTML = `
-      <div class="setup-section-label">CIRCUIT ${isHost ? '(HOST SELECTS)' : '(SYNCED BY HOST)'}</div>
-      <div class="room-track-buttons">
-        ${TRACK_CATALOG.map((t) => {
-          const active = t.id === activeTrackId;
-          return `
-            <button type="button" class="gp-track-card compact ${active ? 'is-selected' : ''}" data-track="${t.id}" style="--track-accent:${t.accentColor}" ${isHost ? '' : 'disabled'}>
-              <span class="gp-track-inner">
-                <span class="gp-track-top">
-                  <span class="gp-swatch" style="background:${t.accentColor}"></span>
-                  <span class="gp-track-name">${t.name.toUpperCase()}</span>
-                  <span class="gp-track-len">${t.lengthLabel}</span>
-                </span>
-              </span>
-            </button>
-          `;
-        }).join('')}
+    this.roomModeBarEl.innerHTML = `
+      <div class="setup-section-label">MATCH FORMAT ${isHost ? '(HOST SELECTS)' : '(SYNCED BY HOST)'}</div>
+      <div class="room-mode-toggle">
+        <button type="button" class="room-mode-btn ${matchMode === 'single' ? 'is-selected' : ''}" data-mode="single" ${isHost ? '' : 'disabled'}>
+          <span>SINGLE RACE</span>
+        </button>
+        <button type="button" class="room-mode-btn is-champ-mode ${matchMode === 'tournament' ? 'is-selected' : ''}" data-mode="tournament" ${isHost ? '' : 'disabled'}>
+          <span>${UI_ICONS.trophy} F1 CHAMPIONSHIP (5 ROUNDS)</span>
+        </button>
       </div>
     `;
     if (isHost) {
-      const tBtns = this.roomTrackBarEl.querySelectorAll<HTMLButtonElement>('.gp-track-card');
-      for (const tb of tBtns) {
-        tb.addEventListener('click', () => {
+      const mBtns = this.roomModeBarEl.querySelectorAll<HTMLButtonElement>('.room-mode-btn');
+      for (const mb of mBtns) {
+        mb.addEventListener('click', () => {
           this.audio.playUiToggle();
-          const tid = (tb.dataset.track ?? 'sunset_circuit') as TrackId;
-          this.callbacks.onSelectTrack(tid);
+          const nextMode = (mb.dataset.mode === 'tournament' ? 'tournament' : 'single') as MatchMode;
+          this.callbacks.onSelectMatchMode(nextMode);
         });
       }
+    }
+
+    if (matchMode === 'tournament') {
+      const calendarHtml = TOURNAMENT_CALENDAR.map((round) => {
+        const tMeta = TRACKS_BY_ID[round.trackId];
+        return `
+          <div class="champ-cal-chip is-compact" style="--track-accent:${tMeta.accentColor}">
+            <span class="champ-cal-round">R${round.roundNumber}</span>
+            <span class="champ-cal-name">${tMeta.name.toUpperCase()}</span>
+          </div>
+        `;
+      }).join('');
+
+      this.roomTrackBarEl.innerHTML = `
+        <div class="setup-section-label">5-ROUND SEASON CALENDAR (25-18-15-12 +1 FL)</div>
+        <div class="champ-calendar-strip is-compact">${calendarHtml}</div>
+        <div class="setup-section-label">CHAMPIONSHIP RULESET ${isHost ? '(HOST SELECTS)' : '(SYNCED BY HOST)'}</div>
+        <div class="champ-ruleset-grid is-compact">
+          <button type="button" class="champ-rule-btn ${tournamentRuleset === 'skills' ? 'is-selected' : ''}" data-ruleset="skills" ${isHost ? '' : 'disabled'}>
+            <span class="champ-rule-inner">
+              <span class="champ-rule-title">COMBAT GP (SKILLS ON)</span>
+              <span class="champ-rule-sub">All Abilities + Energy Pads Active</span>
+            </span>
+          </button>
+          <button type="button" class="champ-rule-btn ${tournamentRuleset === 'no_skills' ? 'is-selected' : ''}" data-ruleset="no_skills" ${isHost ? '' : 'disabled'}>
+            <span class="champ-rule-inner">
+              <span class="champ-rule-title">PURE GP (SKILLS OFF)</span>
+              <span class="champ-rule-sub">Pure F1 Driving — No Abilities</span>
+            </span>
+          </button>
+        </div>
+      `;
+      if (isHost) {
+        const rBtns = this.roomTrackBarEl.querySelectorAll<HTMLButtonElement>('.champ-rule-btn');
+        for (const rb of rBtns) {
+          rb.addEventListener('click', () => {
+            this.audio.playUiToggle();
+            const nextRules = (rb.dataset.ruleset === 'no_skills' ? 'no_skills' : 'skills') as TournamentRuleset;
+            this.callbacks.onSelectTournamentRuleset(nextRules);
+          });
+        }
+      }
+      this.startOnlineBtnEl.classList.add('is-champ');
+      this.startOnlineBtnEl.innerHTML = `<span>${UI_ICONS.flag} START CHAMPIONSHIP (R1/5)</span>`;
+    } else {
+      this.roomTrackBarEl.innerHTML = `
+        <div class="setup-section-label">CIRCUIT ${isHost ? '(HOST SELECTS)' : '(SYNCED BY HOST)'}</div>
+        <div class="room-track-buttons">
+          ${TRACK_CATALOG.map((t) => {
+            const active = t.id === activeTrackId;
+            return `
+              <button type="button" class="gp-track-card compact ${active ? 'is-selected' : ''}" data-track="${t.id}" style="--track-accent:${t.accentColor}" ${isHost ? '' : 'disabled'}>
+                <span class="gp-track-inner">
+                  <span class="gp-track-top">
+                    <span class="gp-swatch" style="background:${t.accentColor}"></span>
+                    <span class="gp-track-name">${t.name.toUpperCase()}</span>
+                    <span class="gp-track-len">${t.lengthLabel}</span>
+                  </span>
+                </span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `;
+      if (isHost) {
+        const tBtns = this.roomTrackBarEl.querySelectorAll<HTMLButtonElement>('.gp-track-card');
+        for (const tb of tBtns) {
+          tb.addEventListener('click', () => {
+            this.audio.playUiToggle();
+            const tid = (tb.dataset.track ?? 'sunset_circuit') as TrackId;
+            this.callbacks.onSelectTrack(tid);
+          });
+        }
+      }
+      this.startOnlineBtnEl.classList.remove('is-champ');
+      this.startOnlineBtnEl.innerHTML = `<span>${UI_ICONS.flag} START RACE</span>`;
     }
 
     const seats =

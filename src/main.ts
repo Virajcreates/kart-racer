@@ -5,6 +5,7 @@ import {
   ALL_CHARACTERS,
   buildSoloLineup,
   characterIdFromRacerId,
+  COUNTDOWN_DURATION,
   DEFAULT_LINEUP,
   MAX_RACERS,
   normalizeLineup,
@@ -14,7 +15,7 @@ import {
 } from './config/raceConfig.ts';
 import { SettingsStore } from './config/settings.ts';
 import { getSkillStartLockRemaining } from './config/skills.ts';
-import type { TrackId } from './config/tracks.ts';
+import { TRACKS_BY_ID, type TrackId } from './config/tracks.ts';
 import {
   DEFAULT_VEHICLE_TUNING,
   MAX_SIM_SUBSTEPS,
@@ -22,6 +23,8 @@ import {
 } from './config/vehicleTuning.ts';
 import { InputSampler } from './input/InputSampler.ts';
 import {
+  buildTournamentRosterFromSeats,
+  canAcceptUserInMatch,
   reconcileHostLobbySeats,
   type LobbyClaimOverride,
 } from './net/LobbyRoster.ts';
@@ -33,7 +36,9 @@ import {
 } from './net/NetSync.ts';
 import type {
   LobbyClaimMsg,
+  MatchMode,
   MatchState,
+  RoundReadyMsg,
   WireBlink,
   WorldSnapMsg,
 } from './net/Protocol.ts';
@@ -75,11 +80,15 @@ import {
 import { tryActivateSkill, type SkillEvent } from './sim/SkillSystem.ts';
 import {
   advanceToNextRound,
+  applyTournamentSnapshot,
   createTournamentState,
   getCurrentTournamentTrack,
   getNextRoundGridOrder,
+  getNextRoundGridSlotOrder,
   isTournamentComplete,
+  markTournamentSeatDisconnected,
   recordRoundResult,
+  serializeTournamentSnapshot,
   type TournamentRuleset,
   type TournamentState,
 } from './sim/TournamentSim.ts';
@@ -180,6 +189,14 @@ let showcaseSlot = 0;
 let selectedSoloCharacter: CharacterId = 'apex';
 let activeTournament: TournamentState | null = null;
 let championshipFanfarePlayed = false;
+let onlineMatchMode: MatchMode = 'single';
+let onlineTournamentRuleset: TournamentRuleset = 'skills';
+let isOnlineRoundLoading = false;
+let roundLoadingTimerId = 0;
+let loadingRoundIndex = -1;
+let loadingRaceSeq = -1;
+const pendingRoundReadyUsers = new Set<string>();
+let activeHostUserId: string | null = null;
 let syncingAudioSettings = false;
 let lastKnownMuted = initialSettings.muted;
 
@@ -313,7 +330,22 @@ function startNewChampionship(
   launchCurrentTournamentRound();
 }
 
+function clearOnlineRoundLoading(): void {
+  window.clearTimeout(roundLoadingTimerId);
+  roundLoadingTimerId = 0;
+  pendingRoundReadyUsers.clear();
+  isOnlineRoundLoading = false;
+  loadingRoundIndex = -1;
+  loadingRaceSeq = -1;
+  raceHud.setRoundLoading(false);
+}
+
 function handleTournamentNextRoundAction(): void {
+  const netRole = roomManager.getRole();
+  if (netRole === 'host') {
+    void handleHostOnlineNextRoundAction();
+    return;
+  }
   if (!activeTournament) return;
   if (!activeTournament.roundRecorded) {
     recordRoundResult(activeTournament, raceState);
@@ -375,7 +407,11 @@ const raceHud = new RaceHud(
     handleTournamentNextRoundAction();
   },
   () => {
-    openTournamentSetupScreen();
+    if (roomManager.getRole() === 'host') {
+      void returnHostToLobby('tournament');
+    } else {
+      openTournamentSetupScreen();
+    }
   },
 );
 
@@ -538,22 +574,49 @@ const lobbyUI = new LobbyUI(
     onCreateRoom: async (playerName) => {
       const code = generateShortRoomCode();
       const startChar = selectedSoloCharacter;
+      onlineMatchMode = 'single';
+      onlineTournamentRuleset = 'skills';
+      activeTournament = null;
+      clearOnlineRoundLoading();
       const self = await roomManager.createHostRoom(code, playerName, 0, startChar);
+      activeHostUserId = self.userId;
       showcaseSlot = 0;
       lobbyUI.showRoom('host', self.roomId, roomManager.getInviteUrl());
       reconcileHostLobbyMatch();
     },
     onJoinRoom: async (roomId, playerName) => {
       const guestChar: CharacterId = selectedSoloCharacter === 'apex' ? 'nova' : selectedSoloCharacter;
+      activeTournament = null;
+      activeHostUserId = null;
+      clearOnlineRoundLoading();
       const self = await roomManager.joinGuestRoom(roomId, playerName, 1, guestChar);
+      if (roomManager.getRole() !== 'guest') return;
+      const currentMatch = roomManager.getMatchState();
+      if (!canAcceptUserInMatch(currentMatch, self.userId)) {
+        await rejectLateJoinToLobby('Championship already in progress — cannot join mid-season.');
+        return;
+      }
       showcaseSlot = 1;
       lobbyUI.showRoom('guest', self.roomId, roomManager.getInviteUrl());
       lobbyUI.renderRoomLobby(
-        roomManager.getMatchState(),
+        currentMatch,
         roomManager.getPlayers(),
         self.userId,
         'guest',
       );
+    },
+    onSelectMatchMode: (mode) => {
+      if (roomManager.getRole() !== 'host') return;
+      onlineMatchMode = mode;
+      if (mode === 'tournament' && track.id !== 'sunset_circuit') {
+        switchActiveTrack('sunset_circuit');
+      }
+      reconcileHostLobbyMatch();
+    },
+    onSelectTournamentRuleset: (ruleset) => {
+      if (roomManager.getRole() !== 'host') return;
+      onlineTournamentRuleset = ruleset;
+      reconcileHostLobbyMatch();
     },
     onSelectTrack: (trackId) => {
       if (roomManager.getRole() !== 'host') return;
@@ -677,14 +740,21 @@ function reconcileHostLobbyMatch(claimOverride?: LobbyClaimOverride): void {
   }
   const nextMatch: MatchState = {
     phase: 'lobby',
-    trackId: track.id,
+    matchMode: onlineMatchMode,
+    tournamentRuleset: onlineTournamentRuleset,
+    hostUserId: self.userId,
+    trackId: onlineMatchMode === 'tournament' ? 'sunset_circuit' : track.id,
     lineup,
+    gridOrderSlots: [0, 1, 2, 3],
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,
     finishCountdown: null,
     lobbyVersion: (current?.lobbyVersion ?? 0) + 1,
     raceSeq: current?.raceSeq ?? 0,
+    roundLoading: false,
+    loadingRoundIndex: 0,
+    tournament: null,
     seats,
     slots,
     standings: current?.standings ?? [],
@@ -700,19 +770,19 @@ async function updateLocalLobbyCharacter(desiredChar: CharacterId): Promise<void
   const match = roomManager.getMatchState();
   const takenByOther = match?.seats
     ? match.seats.some(
-        (s) =>
-          s.connected &&
-          s.userId &&
-          s.userId !== self.userId &&
-          s.characterId === desiredChar,
-      )
+      (s) =>
+        s.connected &&
+        s.userId &&
+        s.userId !== self.userId &&
+        s.characterId === desiredChar,
+    )
     : match?.slots.some(
-        (s) =>
-          !s.isBot &&
-          s.userId &&
-          s.userId !== self.userId &&
-          (s.characterId ?? characterIdFromRacerId(s.racerId)) === desiredChar,
-      );
+      (s) =>
+        !s.isBot &&
+        s.userId &&
+        s.userId !== self.userId &&
+        (s.characterId ?? characterIdFromRacerId(s.racerId)) === desiredChar,
+    );
   if (takenByOther) return;
 
   const current = players[self.userId] ?? {
@@ -754,25 +824,59 @@ async function toggleGuestReady(): Promise<void> {
   });
 }
 
-async function startOnlineRaceFromHost(): Promise<void> {
-  const self = roomManager.getSelfInfo();
-  if (!self || roomManager.getRole() !== 'host') return;
+async function finishHostRoundLoading(
+  expectedRaceSeq: number,
+  expectedRoundIndex: number,
+): Promise<void> {
+  if (
+    !isOnlineRoundLoading ||
+    roomManager.getRole() !== 'host' ||
+    activeRaceSeq !== expectedRaceSeq ||
+    loadingRoundIndex !== expectedRoundIndex
+  ) {
+    return;
+  }
+  clearOnlineRoundLoading();
+  raceState.countdownTimer = COUNTDOWN_DURATION;
+  raceState.phase = 'countdown';
   const current = roomManager.getMatchState();
-  const { seats, slots, lineup } = reconcileHostLobbySeats({
-    players: roomManager.getPlayers(),
-    hostUserId: self.userId,
-    prevSeats: current?.seats,
-    prevSlots: current?.slots,
+  if (!current) return;
+  await roomManager.setMatchState({
+    ...current,
+    phase: 'countdown',
+    countdownTimer: COUNTDOWN_DURATION,
+    roundLoading: false,
   });
-  const hostSlot = Math.max(
-    0,
-    seats.findIndex((s) => s.userId === self.userId),
-  );
+}
+
+async function launchOnlineChampionshipRoundFromHost(
+  seats: MatchState['seats'],
+  slots: MatchState['slots'],
+  lineup: LineupTuple,
+  hostSlot: number,
+): Promise<void> {
+  const self = roomManager.getSelfInfo();
+  if (!self || roomManager.getRole() !== 'host' || !activeTournament || !seats) return;
+
+  const current = roomManager.getMatchState();
+  const roundSpec = getCurrentTournamentTrack(activeTournament);
+  const gridOrderSlots =
+    activeTournament.currentRoundIndex === 0
+      ? [0, 1, 2, 3]
+      : getNextRoundGridSlotOrder(activeTournament);
+  const skillsOn = activeTournament.ruleset === 'skills';
 
   chaosState = null;
   skillViews.clearTransientVfx();
   recentHostBlinks.length = 0;
-  resetRace(raceState, hostSlot, track, lineup);
+  clearOnlineRoundLoading();
+
+  switchActiveTrack(roundSpec.trackId);
+  resetRace(raceState, hostSlot, track, lineup, {
+    skillsEnabled: skillsOn,
+    gridOrderSlots,
+  });
+  builtTrack.setEnergyPadsVisible(skillsOn);
   syncActiveKartViewVisibility();
   configureOnlineSlots(
     raceState,
@@ -789,23 +893,173 @@ async function startOnlineRaceFromHost(): Promise<void> {
   netSync.reset();
   raceHud.reset();
   resetAudioTrackers();
-  raceHud.setNetworkStatus('host', slots.filter((s) => !s.isBot).length);
+  championshipFanfarePlayed = false;
+  raceHud.setNetworkStatus('host', slots.filter((s) => !s.isBot).length, true);
   chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
   simAccumulator = 0;
   matchStartedInOnline = true;
-  pauseMenu.setNetRole('host');
+  pauseMenu.setNetRole('host', true);
+  screenManager.resetTo('RACING');
+
+  const connectedUsers = new Set(roomManager.getConnectedUserIds());
+  pendingRoundReadyUsers.clear();
+  for (const s of slots) {
+    if (!s.isBot && s.userId && s.userId !== self.userId && connectedUsers.has(s.userId)) {
+      pendingRoundReadyUsers.add(s.userId);
+    }
+  }
+
+  const nextRaceSeq = (current?.raceSeq ?? 0) + 1;
+  activeRaceSeq = nextRaceSeq;
+  isOnlineRoundLoading = pendingRoundReadyUsers.size > 0;
+  if (isOnlineRoundLoading) {
+    loadingRoundIndex = roundSpec.roundIndex;
+    loadingRaceSeq = nextRaceSeq;
+    const trackName = TRACKS_BY_ID[roundSpec.trackId]?.name ?? roundSpec.gpName;
+    raceHud.setRoundLoading(true, roundSpec.roundNumber, trackName);
+    roundLoadingTimerId = window.setTimeout(() => {
+      void finishHostRoundLoading(nextRaceSeq, roundSpec.roundIndex);
+    }, 6000);
+  } else {
+    raceHud.setRoundLoading(false);
+  }
+
+  const nextMatch: MatchState = {
+    phase: 'countdown',
+    matchMode: 'tournament',
+    tournamentRuleset: activeTournament.ruleset,
+    hostUserId: self.userId,
+    trackId: roundSpec.trackId,
+    lineup,
+    gridOrderSlots,
+    countdownTimer: raceState.countdownTimer,
+    goBannerTimer: 0,
+    raceElapsed: 0,
+    finishCountdown: null,
+    lobbyVersion: current?.lobbyVersion ?? 1,
+    raceSeq: nextRaceSeq,
+    roundLoading: isOnlineRoundLoading,
+    loadingRoundIndex: roundSpec.roundIndex,
+    tournament: serializeTournamentSnapshot(activeTournament),
+    seats,
+    slots,
+    standings: raceState.racers.map((r, idx) => ({
+      slot: idx,
+      racerId: r.profile.id,
+      rank: r.rank,
+      completedLaps: r.completedLaps,
+      currentLap: r.currentLap,
+      finished: r.finished,
+      finishTime: r.finishTime,
+      dnf: r.dnf,
+    })),
+  };
+  await roomManager.setMatchState(nextMatch);
+}
+
+async function handleHostOnlineNextRoundAction(): Promise<void> {
+  const self = roomManager.getSelfInfo();
+  if (!self || roomManager.getRole() !== 'host' || !activeTournament) return;
+  const current = roomManager.getMatchState();
+  if (!current || raceState.phase !== 'finished') return;
+
+  if (!activeTournament.roundRecorded) {
+    recordRoundResult(activeTournament, raceState);
+  }
+  if (!advanceToNextRound(activeTournament)) {
+    return;
+  }
+
+  audioEngine.playUiConfirm();
+  const seats = current.seats ?? [];
+  const slots = current.slots;
+  const lineup = extractLineupFromMatch(current);
+  const hostSlot = Math.max(
+    0,
+    slots.findIndex((s) => s.userId === self.userId),
+  );
+  await launchOnlineChampionshipRoundFromHost(seats, slots, lineup, hostSlot);
+}
+
+async function startOnlineRaceFromHost(): Promise<void> {
+  const self = roomManager.getSelfInfo();
+  if (!self || roomManager.getRole() !== 'host') return;
+  const current = roomManager.getMatchState();
+  const { seats, slots, lineup } = reconcileHostLobbySeats({
+    players: roomManager.getPlayers(),
+    hostUserId: self.userId,
+    prevSeats: current?.seats,
+    prevSlots: current?.slots,
+  });
+  const hostSlot = Math.max(
+    0,
+    seats.findIndex((s) => s.userId === self.userId),
+  );
+
+  if (onlineMatchMode === 'tournament') {
+    const roster = buildTournamentRosterFromSeats(seats, self.userId);
+    const hostChar = seats[hostSlot]?.characterId ?? lineup[hostSlot] ?? 'apex';
+    activeTournament = createTournamentState(
+      hostChar,
+      onlineTournamentRuleset,
+      roster,
+      true,
+    );
+    await launchOnlineChampionshipRoundFromHost(seats, slots, lineup, hostSlot);
+    return;
+  }
+
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  clearOnlineRoundLoading();
+  chaosState = null;
+  skillViews.clearTransientVfx();
+  recentHostBlinks.length = 0;
+  resetRace(raceState, hostSlot, track, lineup, {
+    skillsEnabled: true,
+    gridOrderSlots: [0, 1, 2, 3],
+  });
+  builtTrack.setEnergyPadsVisible(true);
+  syncActiveKartViewVisibility();
+  configureOnlineSlots(
+    raceState,
+    slots.map((s) => ({
+      slot: s.slot,
+      characterId: s.characterId,
+      isBot: s.isBot,
+      isRemoteHuman: !s.isBot && s.slot !== hostSlot,
+      userId: s.userId,
+      displayName: s.displayName,
+    })),
+    hostSlot,
+  );
+  netSync.reset();
+  raceHud.reset();
+  resetAudioTrackers();
+  raceHud.setNetworkStatus('host', slots.filter((s) => !s.isBot).length, false);
+  chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
+  simAccumulator = 0;
+  matchStartedInOnline = true;
+  pauseMenu.setNetRole('host', false);
   screenManager.resetTo('RACING');
 
   const nextMatch: MatchState = {
     phase: 'countdown',
+    matchMode: 'single',
+    tournamentRuleset: onlineTournamentRuleset,
+    hostUserId: self.userId,
     trackId: track.id,
     lineup,
+    gridOrderSlots: [0, 1, 2, 3],
     countdownTimer: raceState.countdownTimer,
     goBannerTimer: 0,
     raceElapsed: 0,
     finishCountdown: null,
     lobbyVersion: current?.lobbyVersion ?? 1,
     raceSeq: (current?.raceSeq ?? 0) + 1,
+    roundLoading: false,
+    loadingRoundIndex: 0,
+    tournament: null,
     seats,
     slots,
     standings: raceState.racers.map((r, idx) => ({
@@ -823,10 +1077,16 @@ async function startOnlineRaceFromHost(): Promise<void> {
   await roomManager.setMatchState(nextMatch);
 }
 
-async function returnHostToLobby(): Promise<void> {
+async function returnHostToLobby(nextModeOverride?: MatchMode): Promise<void> {
   const self = roomManager.getSelfInfo();
   if (!self || roomManager.getRole() !== 'host') return;
   const current = roomManager.getMatchState();
+  if (nextModeOverride) {
+    onlineMatchMode = nextModeOverride;
+  }
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  clearOnlineRoundLoading();
   matchStartedInOnline = false;
   recentHostBlinks.length = 0;
   resetAudioTrackers();
@@ -840,17 +1100,27 @@ async function returnHostToLobby(): Promise<void> {
     0,
     seats.findIndex((s) => s.userId === self.userId),
   );
+  if (onlineMatchMode === 'tournament' && track.id !== 'sunset_circuit') {
+    switchActiveTrack('sunset_circuit');
+  }
   enterGridShowcase(hostSlot, lineup);
   const nextMatch: MatchState = {
     phase: 'lobby',
-    trackId: track.id,
+    matchMode: onlineMatchMode,
+    tournamentRuleset: onlineTournamentRuleset,
+    hostUserId: self.userId,
+    trackId: onlineMatchMode === 'tournament' ? 'sunset_circuit' : track.id,
     lineup,
+    gridOrderSlots: [0, 1, 2, 3],
     countdownTimer: 3.0,
     goBannerTimer: 0,
     raceElapsed: 0,
     finishCountdown: null,
     lobbyVersion: (current?.lobbyVersion ?? 0) + 1,
     raceSeq: current?.raceSeq ?? 0,
+    roundLoading: false,
+    loadingRoundIndex: 0,
+    tournament: null,
     seats,
     slots,
     standings: [],
@@ -862,26 +1132,71 @@ async function returnHostToLobby(): Promise<void> {
   lobbyUI.renderRoomLobby(nextMatch, roomManager.getPlayers(), self.userId, 'host');
 }
 
-async function leaveOnlineToMenu(): Promise<void> {
+async function leaveOnlineToMenu(titleNoticeMsg?: string): Promise<void> {
   matchStartedInOnline = false;
   activeRaceSeq = -1;
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  activeHostUserId = null;
+  clearOnlineRoundLoading();
   recentHostBlinks.length = 0;
   seenGuestBlinkIds.clear();
   skillViews.clearTransientVfx();
   netSync.reset();
   await roomManager.leave();
-  resetRace(raceState, 0, track, buildSoloLineup(selectedSoloCharacter));
+  resetRace(raceState, 0, track, buildSoloLineup(selectedSoloCharacter), {
+    skillsEnabled: true,
+  });
+  builtTrack.setEnergyPadsVisible(true);
   syncActiveKartViewVisibility();
   raceHud.reset();
   resetAudioTrackers();
-  raceHud.setNetworkStatus('offline', 1);
-  pauseMenu.setNetRole('offline');
+  raceHud.setNetworkStatus('offline', 1, false);
+  pauseMenu.setNetRole('offline', false);
   screenManager.resetTo('TITLE');
+  if (titleNoticeMsg) {
+    titleScreen.showNotice(titleNoticeMsg);
+  }
+}
+
+async function rejectLateJoinToLobby(reasonMsg: string): Promise<void> {
+  matchStartedInOnline = false;
+  activeRaceSeq = -1;
+  activeTournament = null;
+  championshipFanfarePlayed = false;
+  activeHostUserId = null;
+  clearOnlineRoundLoading();
+  netSync.reset();
+  await roomManager.leave();
+  resetRace(raceState, 0, track, buildSoloLineup(selectedSoloCharacter), {
+    skillsEnabled: true,
+  });
+  builtTrack.setEnergyPadsVisible(true);
+  syncActiveKartViewVisibility();
+  raceHud.reset();
+  resetAudioTrackers();
+  screenManager.resetTo('TITLE');
+  lobbyUI.showMenu();
+  screenManager.push('ONLINE_LOBBY');
+  lobbyUI.showError(reasonMsg);
 }
 
 function applyMatchStateOnGuest(match: MatchState): void {
   const self = roomManager.getSelfInfo();
   if (!self) return;
+
+  activeHostUserId =
+    match.hostUserId ??
+    match.seats?.find((s) => s.isHost)?.userId ??
+    activeHostUserId;
+
+  if (!canAcceptUserInMatch(match, self.userId)) {
+    void rejectLateJoinToLobby('Championship already in progress — cannot join mid-season.');
+    return;
+  }
+
+  onlineMatchMode = match.matchMode ?? 'single';
+  onlineTournamentRuleset = match.tournamentRuleset ?? 'skills';
 
   if (match.trackId && match.trackId !== track.id) {
     switchActiveTrack(match.trackId);
@@ -890,6 +1205,9 @@ function applyMatchStateOnGuest(match: MatchState): void {
   const lineup = extractLineupFromMatch(match);
 
   if (match.phase === 'lobby') {
+    activeTournament = null;
+    championshipFanfarePlayed = false;
+    clearOnlineRoundLoading();
     const guestSlot = Math.max(
       0,
       match.slots.findIndex((s) => s.userId === self.userId),
@@ -908,6 +1226,9 @@ function applyMatchStateOnGuest(match: MatchState): void {
     return;
   }
 
+  const isTourney = match.matchMode === 'tournament';
+  const skillsOn = isTourney ? match.tournamentRuleset !== 'no_skills' : true;
+
   if (match.raceSeq !== activeRaceSeq) {
     activeRaceSeq = match.raceSeq;
     matchStartedInOnline = true;
@@ -918,7 +1239,11 @@ function applyMatchStateOnGuest(match: MatchState): void {
       0,
       match.slots.findIndex((s) => s.userId === self.userId),
     );
-    resetRace(raceState, guestSlot, track, lineup);
+    resetRace(raceState, guestSlot, track, lineup, {
+      skillsEnabled: skillsOn,
+      gridOrderSlots: match.gridOrderSlots,
+    });
+    builtTrack.setEnergyPadsVisible(skillsOn);
     syncActiveKartViewVisibility();
     configureOnlineSlots(
       raceState,
@@ -935,14 +1260,55 @@ function applyMatchStateOnGuest(match: MatchState): void {
     netSync.reset();
     raceHud.reset();
     resetAudioTrackers();
-    raceHud.setNetworkStatus('guest', countHumansInMatch(match));
+    championshipFanfarePlayed = false;
+    raceHud.setNetworkStatus('guest', countHumansInMatch(match), isTourney);
     chaseCamera.reset(getPlayerEntry(raceState).kart.pose);
     simAccumulator = 0;
     guestSkillWasPressed = false;
-    pauseMenu.setNetRole('guest');
+    pauseMenu.setNetRole('guest', isTourney);
     screenManager.resetTo('RACING');
+
+    if (isTourney) {
+      roomManager.sendRoundReady({
+        roundIndex: match.loadingRoundIndex ?? match.tournament?.roundIndex ?? 0,
+        raceSeq: match.raceSeq,
+      });
+    }
   }
 
+  isOnlineRoundLoading = Boolean(match.roundLoading);
+  if (isOnlineRoundLoading) {
+    const roundIdx = match.loadingRoundIndex ?? match.tournament?.roundIndex ?? 0;
+    const roundNum = roundIdx + 1;
+    const trackName = TRACKS_BY_ID[match.trackId]?.name ?? '';
+    raceHud.setRoundLoading(true, roundNum, trackName);
+  } else {
+    raceHud.setRoundLoading(false);
+  }
+
+  if (isTourney && match.tournament) {
+    activeTournament = applyTournamentSnapshot(
+      match.tournament,
+      raceState.playerSlot,
+      true,
+    );
+    if (isTournamentComplete(activeTournament) && !championshipFanfarePlayed) {
+      championshipFanfarePlayed = true;
+      const champRank = activeTournament.standings.findIndex((s) => s.isPlayer) + 1;
+      audioEngine.playChampionshipFanfare(champRank === 1);
+    }
+  } else if (!isTourney) {
+    activeTournament = null;
+  }
+
+  for (const s of match.slots) {
+    const racer = raceState.racers[s.slot];
+    if (!racer) continue;
+    racer.isBot = s.isBot;
+    racer.displayName = s.displayName;
+  }
+
+  raceState.skillsEnabled = skillsOn;
   raceState.phase = match.phase;
   raceState.countdownTimer = match.countdownTimer;
   raceState.goBannerTimer = match.goBannerTimer;
@@ -960,10 +1326,11 @@ function applyMatchStateOnGuest(match: MatchState): void {
       racer.dnf = Boolean(st.dnf);
     }
   }
-  raceHud.setNetworkStatus('guest', countHumansInMatch(match));
+  raceHud.setNetworkStatus('guest', countHumansInMatch(match), isTourney);
 }
 
 function applyWorldSnapOnGuest(snap: WorldSnapMsg): void {
+  if (isOnlineRoundLoading) return;
   const rxMs = performance.now();
   for (const botPose of snap.bots) {
     if (botPose.slot !== raceState.playerSlot) {
@@ -1293,9 +1660,25 @@ roomManager.setCallbacks({
       name: msg.name,
     });
   },
+  onRoundReady: (msg: RoundReadyMsg, userId: string) => {
+    if (roomManager.getRole() !== 'host' || !isOnlineRoundLoading) return;
+    if (msg.raceSeq !== loadingRaceSeq || msg.roundIndex !== loadingRoundIndex) return;
+    pendingRoundReadyUsers.delete(userId);
+    if (pendingRoundReadyUsers.size === 0) {
+      void finishHostRoundLoading(msg.raceSeq, msg.roundIndex);
+    }
+  },
   onUserJoin: () => {
     if (roomManager.getRole() !== 'host') return;
     const current = roomManager.getMatchState();
+    const lockedSeason =
+      current &&
+      current.matchMode === 'tournament' &&
+      (current.phase !== 'lobby' || Boolean(current.roundLoading) || Boolean(current.tournament));
+    if (lockedSeason) {
+      void roomManager.setMatchState(current);
+      return;
+    }
     if (!current || current.phase === 'lobby') {
       reconcileHostLobbyMatch();
     } else {
@@ -1318,12 +1701,14 @@ roomManager.setCallbacks({
   },
   onSkillReq: (msg, userId) => {
     if (roomManager.getRole() !== 'host') return;
+    if (!raceState.skillsEnabled || isOnlineRoundLoading) return;
     const racer = raceState.racers[msg.slot];
     if (!racer || racer.remoteUserId !== userId) return;
     if (raceState.phase !== 'racing' || getSkillStartLockRemaining(raceState) > 0) return;
     tryActivateSkill(raceState.skillWorld, racer, raceState.racers, track, {
       phase: raceState.phase,
       raceElapsed: raceState.raceElapsed,
+      skillsEnabled: raceState.skillsEnabled,
     });
   },
   onWorldSnap: (snap) => {
@@ -1386,7 +1771,18 @@ roomManager.setCallbacks({
     }
   },
   onUserLeave: (userId) => {
-    if (roomManager.getRole() !== 'host') return;
+    const role = roomManager.getRole();
+    if (role === 'guest') {
+      if (activeHostUserId && userId === activeHostUserId) {
+        const msg =
+          activeTournament || onlineMatchMode === 'tournament'
+            ? 'Host disconnected — championship ended'
+            : 'Host disconnected — room closed';
+        void leaveOnlineToMenu(msg);
+      }
+      return;
+    }
+    if (role !== 'host') return;
     const current = roomManager.getMatchState();
     if (!current) return;
 
@@ -1396,6 +1792,7 @@ roomManager.setCallbacks({
     }
 
     const slotsCopy = current.slots.map((s) => ({ ...s }));
+    const seatsCopy = current.seats ? current.seats.map((s) => ({ ...s })) : undefined;
     const freedSlot = reassignDisconnectedSlotToBot(
       slotsCopy,
       userId,
@@ -1404,12 +1801,50 @@ roomManager.setCallbacks({
     if (freedSlot !== -1) {
       handOffSlotToBot(raceState, freedSlot);
       netSync.clearSlot(freedSlot);
+      if (seatsCopy && seatsCopy[freedSlot]) {
+        seatsCopy[freedSlot] = {
+          ...seatsCopy[freedSlot],
+          userId: null,
+          name: slotsCopy[freedSlot].displayName,
+          isHost: false,
+          connected: false,
+        };
+      }
+      if (activeTournament) {
+        markTournamentSeatDisconnected(
+          activeTournament,
+          freedSlot,
+          slotsCopy[freedSlot].displayName,
+        );
+      }
+
+      if (isOnlineRoundLoading && pendingRoundReadyUsers.has(userId)) {
+        pendingRoundReadyUsers.delete(userId);
+        if (pendingRoundReadyUsers.size === 0) {
+          window.clearTimeout(roundLoadingTimerId);
+          roundLoadingTimerId = 0;
+          isOnlineRoundLoading = false;
+          loadingRoundIndex = -1;
+          loadingRaceSeq = -1;
+          raceHud.setRoundLoading(false);
+          raceState.countdownTimer = COUNTDOWN_DURATION;
+          raceState.phase = 'countdown';
+        }
+      }
+
       const updated: MatchState = {
         ...current,
+        seats: seatsCopy,
         slots: slotsCopy,
+        roundLoading: isOnlineRoundLoading,
+        countdownTimer: raceState.countdownTimer,
+        phase: raceState.phase,
+        tournament: activeTournament
+          ? serializeTournamentSnapshot(activeTournament)
+          : current.tournament,
       };
       void roomManager.setMatchState(updated);
-      raceHud.setNetworkStatus('host', countHumansInMatch(updated));
+      raceHud.setNetworkStatus('host', countHumansInMatch(updated), activeTournament !== null);
       const freedName = raceState.racers[freedSlot]?.profile.name ?? 'Racer';
       raceHud.pushAlert(
         `${freedName} left — AI Bot took over`,
@@ -1858,8 +2293,10 @@ sceneManager.start((dt, elapsed) => {
   }
 
   // 3. Active Race / Pause / Results Mode
-  const allowDrivingInput = topScreen === 'RACING';
+  const isWaitingRoundLoad = netRole !== 'offline' && isOnlineRoundLoading;
+  const allowDrivingInput = topScreen === 'RACING' && !isWaitingRoundLoad;
   if (
+    !isWaitingRoundLoad &&
     (allowDrivingInput || (topScreen === 'RESULTS' && netRole === 'offline' && !activeTournament)) &&
     inputSampler.consumeResetPressed()
   ) {
@@ -1869,7 +2306,7 @@ sceneManager.start((dt, elapsed) => {
       } else {
         restartSoloRace();
       }
-    } else if (netRole === 'host') {
+    } else if (netRole === 'host' && !activeTournament) {
       void startOnlineRaceFromHost();
     }
   } else if (!allowDrivingInput) {
@@ -1880,11 +2317,12 @@ sceneManager.start((dt, elapsed) => {
     ? inputSampler.sample()
     : { throttle: 0, brake: 0, steer: 0, drift: false, skill: false };
 
-  if (!isSoloPaused) {
+  if (!isSoloPaused && !isWaitingRoundLoad) {
     if (netRole === 'guest') {
       const skillPressed = input.skill && !guestSkillWasPressed;
       guestSkillWasPressed = input.skill;
       if (
+        raceState.skillsEnabled &&
         skillPressed &&
         raceState.phase === 'racing' &&
         getSkillStartLockRemaining(raceState) <= 0
@@ -1912,6 +2350,20 @@ sceneManager.start((dt, elapsed) => {
       simAccumulator -= SIM_FIXED_DT;
     }
 
+    if (
+      netRole !== 'guest' &&
+      activeTournament &&
+      !activeTournament.roundRecorded &&
+      raceState.phase === 'finished'
+    ) {
+      recordRoundResult(activeTournament, raceState);
+      if (isTournamentComplete(activeTournament) && !championshipFanfarePlayed) {
+        championshipFanfarePlayed = true;
+        const champRank = activeTournament.standings.findIndex((s) => s.isPlayer) + 1;
+        audioEngine.playChampionshipFanfare(champRank === 1);
+      }
+    }
+
     if (netRole !== 'guest') {
       const events = consumeSkillEvents(raceState);
       handleLocalFeedbackEvents(events);
@@ -1927,18 +2379,22 @@ sceneManager.start((dt, elapsed) => {
               goBannerTimer: raceState.goBannerTimer,
               raceElapsed: raceState.raceElapsed,
               finishCountdown: raceState.finishCountdown,
+              tournament:
+                activeTournament
+                  ? serializeTournamentSnapshot(activeTournament)
+                  : curMatch.tournament,
               standings:
                 raceState.phase === 'finished'
                   ? raceState.racers.map((r, idx) => ({
-                      slot: idx,
-                      racerId: r.profile.id,
-                      rank: r.rank,
-                      completedLaps: r.completedLaps,
-                      currentLap: r.currentLap,
-                      finished: r.finished,
-                      finishTime: r.finishTime,
-                      dnf: r.dnf,
-                    }))
+                    slot: idx,
+                    racerId: r.profile.id,
+                    rank: r.rank,
+                    completedLaps: r.completedLaps,
+                    currentLap: r.currentLap,
+                    finished: r.finished,
+                    finishTime: r.finishTime,
+                    dnf: r.dnf,
+                  }))
                   : curMatch.standings,
             });
           }
@@ -1947,18 +2403,6 @@ sceneManager.start((dt, elapsed) => {
     }
 
     const player = getPlayerEntry(raceState);
-    if (
-      activeTournament &&
-      !activeTournament.roundRecorded &&
-      raceState.phase === 'finished'
-    ) {
-      recordRoundResult(activeTournament, raceState);
-      if (isTournamentComplete(activeTournament) && !championshipFanfarePlayed) {
-        championshipFanfarePlayed = true;
-        const champRank = activeTournament.standings.findIndex((s) => s.isPlayer) + 1;
-        audioEngine.playChampionshipFanfare(champRank === 1);
-      }
-    }
 
     if ((player.finished || raceState.phase === 'finished') && topScreen !== 'RESULTS') {
       if (topScreen === 'PAUSE' || topScreen === 'SETTINGS') {

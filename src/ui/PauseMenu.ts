@@ -122,22 +122,25 @@ export class PauseMenu implements GameScreen {
 
   public setNetRole(role: NetRole, isTournament = false): void {
     this.netRole = role;
-    this.tournamentMode = isTournament && role === 'offline';
+    this.tournamentMode = isTournament;
     const isOnline = role !== 'offline';
+    const isOfflineTournament = isTournament && role === 'offline';
     this.restartBtn.style.display = isOnline ? 'none' : 'flex';
-    this.changeSetupBtn.style.display = isOnline || this.tournamentMode ? 'none' : 'flex';
+    this.changeSetupBtn.style.display = isOnline || isOfflineTournament ? 'none' : 'flex';
     this.exitBtn.style.display = isOnline ? 'none' : 'flex';
     this.leaveRoomBtn.style.display = isOnline ? 'flex' : 'none';
 
     const restartLabel = this.restartBtn.querySelector('.rail-label');
     if (restartLabel) {
-      restartLabel.textContent = this.tournamentMode ? 'RETRY ROUND' : 'RESTART RACE';
+      restartLabel.textContent = isOfflineTournament ? 'RETRY ROUND' : 'RESTART RACE';
     }
 
     if (isOnline) {
-      this.statusBannerEl.textContent = 'ONLINE MATCH LIVE — NETWORK SYNC ACTIVE';
+      this.statusBannerEl.textContent = isTournament
+        ? 'ONLINE F1 CHAMPIONSHIP LIVE — NETWORK SYNC ACTIVE'
+        : 'ONLINE MATCH LIVE — NETWORK SYNC ACTIVE';
       this.statusBannerEl.classList.add('is-live');
-    } else if (this.tournamentMode) {
+    } else if (isOfflineTournament) {
       this.statusBannerEl.textContent = 'F1 CHAMPIONSHIP PAUSED';
       this.statusBannerEl.classList.remove('is-live');
     } else {
