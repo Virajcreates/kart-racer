@@ -89,6 +89,7 @@ export interface RaceState {
   finishCountdown: number | null;
   finishedCount: number;
   fastestLapSlot: number | null;
+  fastestLapRacerId: CharacterId | null;
   fastestLapTime: number | null;
 }
 
@@ -100,6 +101,7 @@ export interface RaceCreateOptions {
 
 export interface RoundStandingEntry {
   readonly slot: number;
+  readonly racerId: CharacterId;
   readonly characterId: CharacterId;
   readonly name: string;
   readonly isPlayer: boolean;
@@ -214,6 +216,7 @@ export function createRaceState(
     finishCountdown: null,
     finishedCount: 0,
     fastestLapSlot: null,
+    fastestLapRacerId: null,
     fastestLapTime: null,
   };
 
@@ -336,6 +339,7 @@ export function resetRace(
   state.finishCountdown = null;
   state.finishedCount = 0;
   state.fastestLapSlot = null;
+  state.fastestLapRacerId = null;
   state.fastestLapTime = null;
   clearSkillWorld(state.skillWorld);
 
@@ -375,6 +379,7 @@ function checkCheckpointAdvance(
       if (state.fastestLapTime === null || lapTime < state.fastestLapTime) {
         state.fastestLapTime = lapTime;
         state.fastestLapSlot = racerSlot >= 0 ? racerSlot : null;
+        state.fastestLapRacerId = entry.profile.characterId;
       }
 
       entry.completedLaps += 1;
@@ -522,19 +527,22 @@ export function snapshotRoundStandings(state: Readonly<RaceState>): RoundStandin
     return b.progress - a.progress;
   });
 
-  let fastestSlot: number | null = null;
-  if (
-    state.fastestLapSlot !== null &&
-    state.racers[state.fastestLapSlot]?.bestLapTime !== null
-  ) {
-    fastestSlot = state.fastestLapSlot;
-  } else {
+  let fastestRacerId: CharacterId | null = null;
+  if (state.fastestLapRacerId !== null) {
+    const fastestEntry = state.racers.find(
+      (r) => r.profile.characterId === state.fastestLapRacerId,
+    );
+    if (fastestEntry && fastestEntry.bestLapTime !== null) {
+      fastestRacerId = fastestEntry.profile.characterId;
+    }
+  }
+  if (fastestRacerId === null) {
     let bestTime = Infinity;
     for (let i = 0; i < state.racers.length; i++) {
       const bt = state.racers[i].bestLapTime;
       if (bt !== null && Number.isFinite(bt) && bt < bestTime) {
         bestTime = bt;
-        fastestSlot = i;
+        fastestRacerId = state.racers[i].profile.characterId;
       }
     }
   }
@@ -563,6 +571,7 @@ export function snapshotRoundStandings(state: Readonly<RaceState>): RoundStandin
 
     return {
       slot: it.slot,
+      racerId: it.racer.profile.characterId,
       characterId: it.racer.profile.characterId,
       name: state.isOnlineMatch ? it.racer.displayName : it.racer.profile.name,
       isPlayer: it.racer.profile.id === state.playerId,
@@ -571,7 +580,10 @@ export function snapshotRoundStandings(state: Readonly<RaceState>): RoundStandin
       dnf: it.racer.dnf,
       finishTime: resolvedFinishTime,
       bestLapTime: it.racer.bestLapTime,
-      gotFastestLap: fastestSlot !== null && it.slot === fastestSlot && it.racer.bestLapTime !== null,
+      gotFastestLap:
+        fastestRacerId !== null &&
+        it.racer.profile.characterId === fastestRacerId &&
+        it.racer.bestLapTime !== null,
     };
   });
 }

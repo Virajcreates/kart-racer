@@ -1,4 +1,8 @@
-import { TOTAL_LAPS } from '../config/raceConfig.ts';
+import {
+  RACER_BY_CHARACTER_ID,
+  TOTAL_LAPS,
+  type CharacterId,
+} from '../config/raceConfig.ts';
 import {
   getSkillStartLockRemaining,
   RACE_START_SKILL_LOCK_SECONDS,
@@ -9,18 +13,14 @@ import { TRACKS_BY_ID } from '../config/tracks.ts';
 import type { NetRole } from '../net/Protocol.ts';
 import {
   getPlayerEntry,
-  snapshotRoundStandings,
   type RaceState,
 } from '../sim/RaceSim.ts';
 import type { SkillEvent } from '../sim/SkillSystem.ts';
 import {
-  FASTEST_LAP_BONUS,
   getCurrentTournamentTrack,
-  getPointsTableForGridSize,
+  getTournamentRoundView,
   isTournamentComplete,
-  sortTournamentStandings,
   TOURNAMENT_CALENDAR,
-  type RoundDriverResult,
   type TournamentDriverStanding,
   type TournamentState,
 } from '../sim/TournamentSim.ts';
@@ -1372,7 +1372,7 @@ export class RaceHud {
       }
 
       const finalSig = `final:${tournament.standings
-        .map((s) => `${s.seatIndex}:${s.characterId}:${s.name}:${s.isBot ? 1 : 0}:${s.points}:${s.wins}:${s.fastestLaps}:${s.roundRanks.join(',')}`)
+        .map((s) => `${s.racerId}:${s.name}:${s.isPlayer ? 1 : 0}:${s.isBot ? 1 : 0}:${s.points}:${s.wins}:${s.fastestLaps}:${s.roundRanks.join(',')}`)
         .join('|')}`;
       if (finalSig !== this.lastResultsSig) {
         this.lastResultsSig = finalSig;
@@ -1427,45 +1427,11 @@ export class RaceHud {
     }
 
     // Rounds 1-4 (or Round 5 before all racers finish): Live Round Result + Live Championship Standings
-    const pointsTable = getPointsTableForGridSize(tournament.standings.length);
-    const roundResults: RoundDriverResult[] = tournament.roundRecorded
-      ? tournament.lastRoundResults
-      : snapshotRoundStandings(state).map((entry) => {
-          const basePoints = pointsTable[entry.rank - 1] ?? 0;
-          const fastestLapPoints = entry.gotFastestLap ? FASTEST_LAP_BONUS : 0;
-          return {
-            ...entry,
-            basePoints,
-            fastestLapPoints,
-            pointsEarned: basePoints + fastestLapPoints,
-          };
-        });
-
-    const liveStandings: TournamentDriverStanding[] = tournament.roundRecorded
-      ? tournament.standings
-      : sortTournamentStandings(
-          tournament.standings.map((d) => {
-            const rr =
-              roundResults.find((x) => x.slot === d.seatIndex) ??
-              roundResults.find((x) => x.characterId === d.characterId);
-            const deltaPts = rr?.pointsEarned ?? 0;
-            const winInc = rr && rr.rank === 1 ? 1 : 0;
-            const podInc = rr && rr.rank <= 3 ? 1 : 0;
-            const flInc = rr && rr.gotFastestLap ? 1 : 0;
-            return {
-              ...d,
-              points: d.points + deltaPts,
-              lastRoundPoints: deltaPts,
-              lastRoundRank: rr?.rank ?? d.lastRoundRank,
-              gotFastestLapThisRound: rr?.gotFastestLap ?? false,
-              wins: d.wins + winInc,
-              podiums: d.podiums + podInc,
-              fastestLaps: d.fastestLaps + flInc,
-              totalRaceTime: d.totalRaceTime + (rr?.finishTime ?? 0),
-              roundRanks: rr ? [...d.roundRanks, rr.rank] : [...d.roundRanks],
-            };
-          }),
-        );
+    // Both panels read from the exact same canonical racerId-matched TournamentRoundView
+    const { roundResults, standings: liveStandings } = getTournamentRoundView(
+      tournament,
+      state,
+    );
 
     const playerRound = roundResults.find((r) => r.isPlayer);
     const pRank = playerRound?.rank ?? 1;
@@ -1490,18 +1456,24 @@ export class RaceHud {
     }
 
     const sig = `r:${tournament.currentRoundIndex}:${tournament.roundRecorded ? 1 : 0}:${roundResults
-      .map((r) => `${r.slot}:${r.characterId}:${r.name}:${r.rank}:${r.dnf ? 'D' : r.finished ? r.finishTime.toFixed(2) : 'R'}:${r.gotFastestLap ? 1 : 0}`)
-      .join('|')}:${liveStandings.map((d) => `${d.seatIndex}:${d.name}:${d.points}`).join(',')}`;
+      .map((r) => `${r.racerId}:${r.name}:${r.rank}:${r.dnf ? 'D' : r.finished ? r.finishTime.toFixed(2) : 'R'}:${r.gotFastestLap ? 1 : 0}:${r.pointsEarned}`)
+      .join('|')}:${liveStandings.map((d) => `${d.racerId}:${d.name}:${d.points}:${d.lastRoundPoints}:${d.wins}`).join(',')}`;
     if (sig !== this.lastResultsSig) {
       this.lastResultsSig = sig;
       const leaderPts = liveStandings[0]?.points ?? 0;
+      const standingByRacerId = new Map<CharacterId, TournamentDriverStanding>();
+      for (const d of liveStandings) {
+        standingByRacerId.set(d.racerId, d);
+      }
 
       const roundRowsHtml = roundResults
         .map((r) => {
-          const racer =
-            state.racers[r.slot] ??
-            state.racers.find((rc) => rc.profile.characterId === r.characterId);
-          const colorCss = racer ? hexToCss(racer.profile.colorHex) : '#f8fafc';
+          const standing = standingByRacerId.get(r.racerId);
+          const colorHex =
+            standing?.colorHex ??
+            RACER_BY_CHARACTER_ID[r.racerId]?.colorHex ??
+            0xf8fafc;
+          const colorCss = hexToCss(colorHex);
           const timeText = r.dnf ? 'DNF' : r.finished ? formatRaceTime(r.finishTime) : 'RACING...';
           const statusClass = r.dnf ? 'is-dnf' : r.finished ? '' : 'is-racing';
           const flBadge = r.gotFastestLap

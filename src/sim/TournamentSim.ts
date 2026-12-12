@@ -66,6 +66,7 @@ export interface TournamentRosterEntry {
 
 export interface TournamentDriverStanding {
   readonly seatIndex: number;
+  readonly racerId: CharacterId;
   readonly characterId: CharacterId;
   name: string;
   readonly colorHex: number;
@@ -118,6 +119,11 @@ export interface TournamentLastRoundWire {
   readonly finishTime: number;
   readonly gotFl: boolean;
   readonly pts: number;
+}
+
+export interface TournamentRoundView {
+  readonly roundResults: RoundDriverResult[];
+  readonly standings: TournamentDriverStanding[];
 }
 
 export interface TournamentSnapshot {
@@ -199,6 +205,7 @@ export function createTournamentState(
     const profile = RACER_BY_CHARACTER_ID[entry.characterId];
     return {
       seatIndex: entry.seatIndex,
+      racerId: entry.characterId,
       characterId: entry.characterId,
       name: entry.displayName,
       colorHex: profile.colorHex,
@@ -246,7 +253,7 @@ export function getCurrentTournamentTrack(
 export function getNextRoundGridOrder(
   tState: Readonly<TournamentState>,
 ): CharacterId[] {
-  return tState.standings.map((s) => s.characterId);
+  return tState.standings.map((s) => s.racerId);
 }
 
 export function getNextRoundGridSlotOrder(
@@ -257,42 +264,45 @@ export function getNextRoundGridSlotOrder(
 
 export function markTournamentSeatDisconnected(
   tState: TournamentState,
-  seatIndex: number,
+  seatOrRacerId: number | CharacterId,
   botDisplayName?: string,
 ): void {
-  const standing = tState.standings.find((d) => d.seatIndex === seatIndex);
+  const standing =
+    typeof seatOrRacerId === 'string'
+      ? tState.standings.find((d) => d.racerId === seatOrRacerId)
+      : tState.standings.find((d) => d.seatIndex === seatOrRacerId);
   if (!standing) return;
   standing.isBot = true;
   standing.isPlayer = false;
   if (botDisplayName && botDisplayName.trim()) {
     standing.name = botDisplayName.trim();
   } else if (!standing.name.includes('(Bot)')) {
-    const profileName = RACER_BY_CHARACTER_ID[standing.characterId]?.name ?? standing.name;
+    const profileName = RACER_BY_CHARACTER_ID[standing.racerId]?.name ?? standing.name;
     standing.name = `${profileName} (Bot)`;
   }
 }
 
-export function recordRoundResult(
-  tState: TournamentState,
+function evaluateRoundAgainstStandings(
+  targetStandings: TournamentDriverStanding[],
   raceState: Readonly<RaceState>,
-): RoundDriverResult[] {
-  if (
-    tState.roundRecorded ||
-    tState.recordedRoundIndex === tState.currentRoundIndex
-  ) {
-    return tState.lastRoundResults;
+  playerCharacter: CharacterId,
+): TournamentRoundView {
+  const snap = snapshotRoundStandings(raceState);
+  const pointsTable = getPointsTableForGridSize(targetStandings.length);
+
+  // Key strictly by canonical racerId so grid reordering between rounds never misaligns drivers
+  const standingByRacerId = new Map<CharacterId, TournamentDriverStanding>();
+  for (const d of targetStandings) {
+    standingByRacerId.set(d.racerId, d);
   }
 
-  const snap = snapshotRoundStandings(raceState);
-  const pointsTable = getPointsTableForGridSize(tState.standings.length);
   const results: RoundDriverResult[] = snap.map((entry) => {
+    const racerId: CharacterId = entry.racerId ?? entry.characterId;
     const basePoints = pointsTable[entry.rank - 1] ?? 0;
     const fastestLapPoints = entry.gotFastestLap ? FASTEST_LAP_BONUS : 0;
     const pointsEarned = basePoints + fastestLapPoints;
 
-    const driver =
-      tState.standings.find((d) => d.seatIndex === entry.slot) ??
-      tState.standings.find((d) => d.characterId === entry.characterId);
+    const driver = standingByRacerId.get(racerId);
     if (driver) {
       const safeFinishTime = Number.isFinite(entry.finishTime) ? entry.finishTime : 0;
       driver.points += pointsEarned;
@@ -310,22 +320,70 @@ export function recordRoundResult(
 
     return {
       ...entry,
+      racerId,
+      characterId: racerId,
+      name: driver ? driver.name : entry.name,
+      isPlayer: driver ? driver.isPlayer : racerId === playerCharacter,
       basePoints,
       fastestLapPoints,
       pointsEarned,
     };
   });
 
-  sortTournamentStandings(tState.standings);
-  tState.lastRoundResults = results;
-  tState.roundHistory.push(results);
+  sortTournamentStandings(targetStandings);
+  return {
+    roundResults: results,
+    standings: targetStandings,
+  };
+}
+
+export function getTournamentRoundView(
+  tState: Readonly<TournamentState>,
+  raceState: Readonly<RaceState>,
+): TournamentRoundView {
+  if (tState.roundRecorded) {
+    return {
+      roundResults: tState.lastRoundResults,
+      standings: tState.standings,
+    };
+  }
+  const clonedStandings: TournamentDriverStanding[] = tState.standings.map((d) => ({
+    ...d,
+    roundRanks: [...d.roundRanks],
+  }));
+  return evaluateRoundAgainstStandings(
+    clonedStandings,
+    raceState,
+    tState.playerCharacter,
+  );
+}
+
+export function recordRoundResult(
+  tState: TournamentState,
+  raceState: Readonly<RaceState>,
+): RoundDriverResult[] {
+  if (
+    tState.roundRecorded ||
+    tState.recordedRoundIndex === tState.currentRoundIndex
+  ) {
+    return tState.lastRoundResults;
+  }
+
+  const { roundResults } = evaluateRoundAgainstStandings(
+    tState.standings,
+    raceState,
+    tState.playerCharacter,
+  );
+
+  tState.lastRoundResults = roundResults;
+  tState.roundHistory.push(roundResults);
   tState.roundRecorded = true;
   tState.recordedRoundIndex = tState.currentRoundIndex;
   tState.completedRounds = Math.min(
     TOURNAMENT_CALENDAR.length,
     tState.currentRoundIndex + 1,
   );
-  return results;
+  return roundResults;
 }
 
 export function serializeTournamentSnapshot(
@@ -371,17 +429,25 @@ export function serializeTournamentSnapshot(
 
 export function applyTournamentSnapshot(
   snap: Readonly<TournamentSnapshot>,
-  localSeatIndex: number,
+  localPlayer: CharacterId | number,
   isOnline = true,
 ): TournamentState {
+  const localRacerId: CharacterId =
+    typeof localPlayer === 'string'
+      ? localPlayer
+      : (snap.standings.find((w) => w.seat === localPlayer)?.cid ??
+        snap.standings[0]?.cid ??
+        'apex');
+
   const standings: TournamentDriverStanding[] = snap.standings.map((w) => {
     const profile = RACER_BY_CHARACTER_ID[w.cid];
     return {
       seatIndex: w.seat,
+      racerId: w.cid,
       characterId: w.cid,
       name: w.name,
       colorHex: profile.colorHex,
-      isPlayer: w.seat === localSeatIndex,
+      isPlayer: w.cid === localRacerId,
       isBot: w.isBot,
       points: w.pts,
       lastRoundPoints: w.lastPts,
@@ -403,9 +469,10 @@ export function applyTournamentSnapshot(
     const fastestLapPoints = r.gotFl ? FASTEST_LAP_BONUS : 0;
     return {
       slot: r.slot,
+      racerId: r.cid,
       characterId: r.cid,
       name: r.name,
-      isPlayer: r.slot === localSeatIndex,
+      isPlayer: r.cid === localRacerId,
       rank: r.rank,
       finished: r.finished,
       dnf: r.dnf,
@@ -418,9 +485,8 @@ export function applyTournamentSnapshot(
     };
   });
 
-  const localStanding = standings.find((s) => s.seatIndex === localSeatIndex);
   return {
-    playerCharacter: localStanding?.characterId ?? standings[0]?.characterId ?? 'apex',
+    playerCharacter: localRacerId,
     ruleset: snap.ruleset,
     isOnline,
     currentRoundIndex: snap.roundIndex,

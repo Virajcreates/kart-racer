@@ -1289,7 +1289,7 @@ function applyMatchStateOnGuest(match: MatchState): void {
   if (isTourney && match.tournament) {
     activeTournament = applyTournamentSnapshot(
       match.tournament,
-      raceState.playerSlot,
+      getPlayerEntry(raceState).profile.characterId,
       true,
     );
     if (isTournamentComplete(activeTournament) && !championshipFanfarePlayed) {
@@ -1811,9 +1811,12 @@ roomManager.setCallbacks({
         };
       }
       if (activeTournament) {
+        const freedRacerId =
+          slotsCopy[freedSlot].characterId ??
+          characterIdFromRacerId(slotsCopy[freedSlot].racerId);
         markTournamentSeatDisconnected(
           activeTournament,
-          freedSlot,
+          freedRacerId,
           slotsCopy[freedSlot].displayName,
         );
       }
